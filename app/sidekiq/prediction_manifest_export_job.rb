@@ -31,11 +31,10 @@ class PredictionManifestExportJob
         export_manifest_service.manifest_url
       )
       if context.azure_catalogue?
-        snapshot = export_manifest_service.snapshot
         attributes.merge!(
-          context_id: context.id, catalogue_snapshot: snapshot,
-          probability_threshold: snapshot.fetch('selection').fetch('probability_threshold'),
-          randomisation_factor: snapshot.fetch('selection').fetch('randomisation_factor')
+          context_id: context.id,
+          probability_threshold: context.candidate_selection.fetch('probability_threshold'),
+          randomisation_factor: context.candidate_selection.fetch('randomisation_factor')
         )
       end
       prediction_job = PredictionJob.create!(attributes)

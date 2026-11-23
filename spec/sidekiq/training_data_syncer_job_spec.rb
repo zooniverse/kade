@@ -38,6 +38,12 @@ RSpec.describe TrainingDataSyncerJob, type: :job do
       expect(training_data_sync_service_2).to have_received(:run).once
     end
 
+    it 'skips copying an existing Azure image even when Panoptes locations are present' do
+      subject_to_sync.blob_storage_location = 'training/catalogues/development/galaxy_zoo/rubin_dp_1/cat.jpg'
+      job.perform(subject_to_sync.id)
+      expect(Storage::TrainingDataSync).not_to have_received(:new)
+    end
+
     context 'when the azure storeage returns an error' do
       before do
         allow(training_data_sync_service_1).to receive(:run).and_raise(Storage::TrainingDataSync::Failure)

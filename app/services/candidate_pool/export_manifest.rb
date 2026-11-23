@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
-require 'bajor/client'
 require 'json'
+require 'stringio'
 
 module CandidatePool
   class ExportManifest
-    attr_reader :manifest_url, :snapshot
+    attr_reader :manifest_url
 
     def initialize(context)
       @context = context
@@ -14,33 +14,29 @@ module CandidatePool
     def run
       raise ArgumentError, 'context must use azure_catalogue' unless @context.azure_catalogue?
 
-      candidates = SyncAzure.new(@context).run
-      raise ArgumentError, 'candidate catalogue is empty' if candidates.empty?
+      @context.validate!
+      subjects = @context.subjects.where(zooniverse_subject_id: nil)
+                         .where.not(blob_storage_location: [nil, '']).order(:id).to_a
+      raise ArgumentError, 'No unregistered imported Subjects for this context' if subjects.empty?
 
-      @snapshot = {
-        'project_id' => @context.project_id,
-        'selection' => @context.candidate_selection
-      }
-      manifest_rows = candidates.map do |candidate|
-        mime_type, url = candidate.fetch('locations').sole.first
-        [url, JSON.generate(
+      storage = SubjectUploads::BlobStorage.new
+
+      manifest_rows = subjects.map do |subject|
+        [storage.public_url(subject.blob_storage_location), JSON.generate(
           project_id: @context.project_id,
-          subject_id: candidate.fetch('external_id'),
-          mime_type: mime_type,
-          metadata: candidate.fetch('metadata')
+          subject_id: subject.id.to_s,
+          mime_type: subject.upload_content_type,
+          metadata: subject.metadata
         )]
       end
 
-      Tempfile.create(['candidate-manifest', '.json']) do |file|
-        file.write(JSON.generate(manifest_rows))
-        file.rewind
-        key = "/catalogues/#{Rails.env}/candidates-#{@context.id}-#{SecureRandom.uuid}.json"
-        blob = ActiveStorage::Blob.create_and_upload!(
-          key: key, io: file, filename: File.basename(key),
-          service_name: "#{Rails.env}-predictions"
-        )
-        @manifest_url = "#{Bajor::Client::BLOB_STORE_HOST_CONTAINER_URL}/predictions#{blob.key}"
-      end
+      key = "/catalogues/#{Rails.env}/candidates-#{@context.id}-#{SecureRandom.uuid}.json"
+      blob = ActiveStorage::Blob.create_and_upload!(
+        key: key, io: StringIO.new(JSON.generate(manifest_rows)), filename: File.basename(key),
+        content_type: 'application/json', identify: false, service_name: "#{Rails.env}-predictions"
+      )
+      container = ENV.fetch('AZURE_STORAGE_PREDICTIONS_CONTAINER', 'predictions')
+      @manifest_url = storage.public_url("#{container}#{blob.key}")
       self
     end
   end

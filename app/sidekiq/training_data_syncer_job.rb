@@ -7,6 +7,8 @@ class TrainingDataSyncerJob
 
   def perform(subject_id)
     subject = Subject.find(subject_id)
+    return if subject.blob_storage_location.present?
+
     subject.locations.each do |location|
       src_image_url = location.values.first
       Storage::TrainingDataSync.new(src_image_url).run

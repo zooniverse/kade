@@ -97,6 +97,39 @@ RSpec.describe Format::TrainingDataCsv do
       end
     end
 
+    context 'with an existing Azure blob location' do
+      let(:blob_path) { 'training/catalogues/development/galaxy_zoo/rubin_dp_1/cat.jpg' }
+
+      before do
+        reduction_subject.update!(blob_storage_location: blob_path, upload_content_type: 'image/jpeg')
+      end
+
+      it 'uses the original blob path instead of the Panoptes media filename' do
+        rows = CSV.read(export_file.path, headers: true)
+        expect(rows.first['file_loc']).to eq("/mnt/batch/tasks/fsmounts/#{blob_path}")
+        expect(rows.first['smooth-or-featured-cd_smooth']).to eq('3')
+        expect(rows.first['smooth-or-featured-cd_featured-or-disk']).to eq('9')
+      end
+
+      it 'preserves different folders for images sharing the same filename' do
+        other = Subject.create!(context_id: 1, zooniverse_subject_id: 2, locations: subject_locations,
+                                blob_storage_location: 'training/catalogues/development/galaxy_zoo/other/cat.jpg',
+                                upload_content_type: 'image/jpeg')
+        Reduction.create!(reduction_attributes.merge(subject_id: other.id, zooniverse_subject_id: 2, unique_id: 'other-subject'))
+        paths = CSV.read(export_file.path, headers: true).map { |row| row['file_loc'] }
+        expect(paths).to contain_exactly("/mnt/batch/tasks/fsmounts/#{blob_path}",
+                                         '/mnt/batch/tasks/fsmounts/training/catalogues/development/galaxy_zoo/other/cat.jpg')
+      end
+
+      context 'without Panoptes locations' do
+        let(:subject_locations) { [] }
+
+        it 'exports the existing blob without requiring location backfilling' do
+          expect(CSV.read(export_file.path, headers: true).first['file_loc']).to eq("/mnt/batch/tasks/fsmounts/#{blob_path}")
+        end
+      end
+    end
+
     context 'with no subject locations - pending backfilling' do
       let(:subject_locations) { [] }
 

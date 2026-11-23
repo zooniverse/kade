@@ -13,6 +13,7 @@
           <th>Project ID</th>
           <th>Module</th>
           <th>Extractor</th>
+          <th>Prediction Source</th>
           <th>Label Extractor Definition</th>
           <th>Updated</th>
         </tr>
@@ -27,8 +28,11 @@
             <td><%= context.project_id %></td>
             <td><%= context.module_name %></td>
             <td><%= context.extractor_name %></td>
+            <td><%= context.prediction_source.humanize %></td>
             <td>
-              <% if enabled_definition %>
+              <% if LabelExtractors::Registry.code_extractors.key?("#{context.module_name}.#{context.extractor_name}") %>
+                <span class="status-tag">Built-in</span>
+              <% elsif enabled_definition %>
                 <span class="status-tag">Enabled</span>
               <% elsif matching_definitions.any? %>
                 <span class="text-muted">Disabled</span>

@@ -9,8 +9,8 @@ RSpec.describe 'Admin::Contexts', type: :request do
   let(:request_headers) do
     {
       'HTTP_AUTHORIZATION' => ActionController::HttpAuthentication::Basic.encode_credentials(
-      Rails.application.config.admin_basic_auth_username,
-      Rails.application.config.admin_basic_auth_password
+        Rails.application.config.admin_basic_auth_username,
+        Rails.application.config.admin_basic_auth_password
       )
     }
   end
@@ -108,22 +108,36 @@ RSpec.describe 'Admin::Contexts', type: :request do
     expect(response).to have_http_status(:ok)
     expect(response.body).to include("Context #{context.id}")
     expect(response.body).to include(context.module_name)
+    expect(response.body).to include('Panoptes subject set', 'built-in label extractor')
+  end
+
+  it 'identifies Azure catalogue contexts and built-in extractors in the admin pages' do
+    context.update!(prediction_source: 'azure_catalogue')
+
+    get '/admin/contexts', headers: request_headers
+    row = Nokogiri::HTML(response.body).css('tbody tr').find do |item|
+      item.at_css("a[href='/admin/contexts/#{context.id}']")
+    end
+    expect(row.text).to include('Azure catalogue', 'Built-in')
+
+    get admin_context_path(context), headers: request_headers
+    expect(response.body).to include('Prediction Source', 'Azure catalogue', 'built-in label extractor')
   end
 
   it 'updates a context via the admin form flow' do
     patch "/admin/contexts/#{context.id}",
-      params: {
-        context: {
-          workflow_id: 1234,
-          project_id: context.project_id,
-          active_subject_set_id: context.active_subject_set_id,
-          pool_subject_set_id: context.pool_subject_set_id,
-          module_name: context.module_name,
-          extractor_name: context.extractor_name,
-          metadata_json: JSON.pretty_generate(context.metadata)
-        }
-      },
-      headers: request_headers
+          params: {
+            context: {
+              workflow_id: 1234,
+              project_id: context.project_id,
+              active_subject_set_id: context.active_subject_set_id,
+              pool_subject_set_id: context.pool_subject_set_id,
+              module_name: context.module_name,
+              extractor_name: context.extractor_name,
+              metadata_json: JSON.pretty_generate(context.metadata)
+            }
+          },
+          headers: request_headers
 
     expect(response).to redirect_to("/admin/contexts/#{context.id}")
     expect(context.reload.workflow_id).to eq(1234)
@@ -143,18 +157,18 @@ RSpec.describe 'Admin::Contexts', type: :request do
 
     expect {
       post '/admin/contexts',
-        params: {
-          context: {
-            workflow_id: 9991,
-            project_id: 555,
-            active_subject_set_id: 666,
-            pool_subject_set_id: 777,
-            module_name: 'new_project',
-            extractor_name: 'main',
-            metadata_json: JSON.pretty_generate(batch: { pretrained_checkpoint_url: 'rubin.ckpt' })
-          }
-        },
-        headers: request_headers
+           params: {
+             context: {
+               workflow_id: 9991,
+               project_id: 555,
+               active_subject_set_id: 666,
+               pool_subject_set_id: 777,
+               module_name: 'new_project',
+               extractor_name: 'main',
+               metadata_json: JSON.pretty_generate(batch: { pretrained_checkpoint_url: 'rubin.ckpt' })
+             }
+           },
+           headers: request_headers
     }.to change(Context, :count).by(1)
 
     created = Context.order(:id).last

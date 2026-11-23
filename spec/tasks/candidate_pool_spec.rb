@@ -25,13 +25,4 @@ RSpec.describe 'candidate_pool tasks' do
     expect(worker).to have_received(:perform).with(context.id)
   end
 
-  it 'discovers Azure images without starting inference or contacting Panoptes' do
-    sync = instance_double(CandidatePool::SyncAzure, run: [{ 'external_id' => 'a' }, { 'external_id' => 'b' }])
-    allow(CandidatePool::SyncAzure).to receive(:new).with(context).and_return(sync)
-    expect {
-      Rake::Task['candidate_pool:sync'].invoke(context.id.to_s)
-    }.to output("Discovered 2 image subjects for context #{context.id}\n").to_stdout
-    expect(sync).to have_received(:run)
-    expect(context.candidate_subjects).to be_empty
-  end
 end

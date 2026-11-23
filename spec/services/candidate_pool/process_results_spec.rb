@@ -6,235 +6,190 @@ RSpec.describe CandidatePool::ProcessResults do
   let(:context) do
     Context.create!(project_id: 1, workflow_id: 2, active_subject_set_id: 3, prediction_source: 'azure_catalogue')
   end
-  let(:external_id) { 'training/catalogues/test/images/selected.jpg' }
-  let(:locations) { [{ 'image/jpeg' => 'https://example.com/selected.jpg' }] }
-  let(:metadata) { { '!filename' => 'selected.jpg' } }
-  let!(:previous) do
-    context.candidate_subjects.create!(external_id: 'training/catalogues/test/images/previous.jpg', zooniverse_subject_id: 202,
-                                      locations: [{ 'image/jpeg' => 'https://example.com/previous.jpg' }])
-  end
+  let!(:high) { uploaded_subject('high.jpg') }
+  let!(:low) { uploaded_subject('low.jpg') }
   let(:manifest) do
-    [
-      [locations.sole.values.sole, { project_id: 1, subject_id: external_id, mime_type: 'image/jpeg', metadata: metadata }.to_json],
-      [previous.locations.sole.values.sole, { project_id: 1, subject_id: previous.external_id, mime_type: 'image/jpeg', metadata: {} }.to_json]
-    ]
+    [high, low].map do |subject|
+      ["https://images.example.com/#{subject.blob_storage_location}", {
+        project_id: 1, subject_id: subject.id.to_s, mime_type: subject.upload_content_type, metadata: subject.metadata
+      }.to_json]
+    end
   end
   let(:job) do
-    PredictionJob.create!(context: context, catalogue_snapshot: { 'project_id' => 1, 'selection' => context.candidate_selection },
-                          manifest_url: 'https://example.com/manifest.json', results_url: 'https://example.com/results.json',
-                          state: 'completed', subject_set_id: 3, probability_threshold: 0.8, randomisation_factor: 0)
+    PredictionJob.create!(context: context, manifest_url: 'https://example.com/manifest.json',
+                          results_url: 'https://example.com/results.json', state: 'completed',
+                          subject_set_id: 3, probability_threshold: 0.8, randomisation_factor: 0)
   end
-  let(:data) { { external_id => { '0' => [0.9] }, previous.external_id => { '0' => [0.2] } } }
-  let(:api) { double('Panoptes transport') }
+  let(:data) { { high.id.to_s => { '0' => [0.9] }, low.id.to_s => { '0' => [0.2] } } }
+  let(:api) { double('Panoptes transport', delete: nil) }
   let(:client) { instance_double(Panoptes::Client, panoptes: api) }
   let(:current_ids) { %w[202 999] }
-  let(:service) { described_class.new(job, panoptes_client: client) }
-  let(:mapping) { context.candidate_subjects.find_by!(external_id: external_id) }
+  let(:service) { described_class.new(job) }
+
+  def uploaded_subject(filename)
+    context.subjects.create!(blob_storage_location: "training/catalogues/test/galaxy_zoo/cosmic_dawn/#{filename}",
+                             metadata: { '!filename' => filename }, upload_content_type: 'image/jpeg')
+  end
 
   before do
+    allow(Panoptes::Api).to receive(:client).and_return(client)
     stub_request(:get, job.manifest_url).to_return { { body: manifest.to_json } }
     stub_request(:get, job.results_url).to_return { { body: { data: data }.to_json } }
     allow(client).to receive(:subject_set).with(3).and_return('links' => { 'project' => '1' })
     allow(client).to receive(:subjects).with(subject_set_id: 3) { current_ids.map { |id| { 'id' => id } } }
     allow(client).to receive(:add_subjects_to_subject_set)
-    allow(api).to receive(:post).and_return('subjects' => [{ 'id' => '101' }])
-    allow(api).to receive(:delete)
+    allow(CandidatePool::RegisterSubject).to receive(:new) do |subject, _url|
+      double(run: subject.update!(zooniverse_subject_id: 1000 + subject.id, panoptes_upload_completed_at: Time.current))
+    end
   end
 
-  it 'saves only the selected image, registers its external URL, and removes owned deselected memberships' do
-    expect { service.run }.to change(CandidateSubject, :count).by(1)
-    expect(api).to have_received(:post).with('/subjects', subjects: {
-      external_id: "kade-candidate-#{mapping.id}", links: { project: 1 },
-      metadata: metadata.merge('#kade_candidate_id' => mapping.id.to_s), locations: locations
-    })
-    expect(mapping.zooniverse_subject_id).to eq(101)
-    expect(mapping.registration_started_at).to be_present
-    expect(client).to have_received(:add_subjects_to_subject_set).with(3, ['101'])
-    expect(api).to have_received(:delete).with('/subject_sets/3/links/subjects/202')
-    expect(job.reload.selection['scores'][external_id]).to eq(0.9)
-    expect(job.applied_at).to be_present
+  it 'registers selected existing Subjects, adds them, and keeps all current active members' do
+    expect { service.run }.not_to(change(Subject, :count))
+    expect(CandidatePool::RegisterSubject).to have_received(:new).with(high, manifest.first.first).once
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new).with(low, anything)
+    expect(client).to have_received(:add_subjects_to_subject_set).with(3, [(1000 + high.id).to_s])
+    expect(api).not_to have_received(:delete)
+    expect(low.reload.zooniverse_subject_id).to be_nil
+    expect(job.reload.applied_at).to be_present
   end
 
-  it 'saves nothing for never-selected images and retains previously registered mappings' do
-    data[external_id]['0'] = [0.2]
-    expect { service.run }.not_to change(CandidateSubject, :count)
-    expect(context.candidate_subjects.find_by(external_id: external_id)).to be_nil
-    expect(previous.reload.zooniverse_subject_id).to eq(202)
-    expect(api).not_to have_received(:post)
-    expect(job.reload.selection['selected']).to be_empty
+  it 'does not register or remove anyone when no Subjects meet the threshold' do
+    data[high.id.to_s]['0'] = [0.2]
+    service.run
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
+    expect(client).not_to have_received(:add_subjects_to_subject_set)
+    expect(api).not_to have_received(:delete)
   end
 
-  it 'reuses an existing mapping instead of registering again' do
-    context.candidate_subjects.create!(external_id: external_id, metadata: metadata, locations: locations, zooniverse_subject_id: 101)
-    expect { service.run }.not_to change(CandidateSubject, :count)
-    expect(api).not_to have_received(:post)
-    expect(client).to have_received(:add_subjects_to_subject_set).with(3, ['101'])
-  end
-
-  it 'keeps an existing membership without adding it again' do
-    context.candidate_subjects.create!(external_id: external_id, metadata: metadata, locations: locations, zooniverse_subject_id: 101)
-    current_ids << '101'
+  it 'does not add a selected Subject that is already an active member' do
+    current_ids << (1000 + high.id).to_s
     service.run
     expect(client).not_to have_received(:add_subjects_to_subject_set)
   end
 
-  it 'removes a previously registered member even if its blob is absent from this manifest' do
-    manifest.pop
-    data.delete(previous.external_id)
+  it 'selects a score equal to the threshold and uses sample 0 only' do
+    data[high.id.to_s] = { '0' => [0.8], '1' => [0.1] }
+    data[low.id.to_s]['1'] = [0.99]
     service.run
-    expect(api).to have_received(:delete).with('/subject_sets/3/links/subjects/202')
-    expect(previous.reload.zooniverse_subject_id).to eq(202)
+    expect(CandidatePool::RegisterSubject).to have_received(:new).with(high, manifest.first.first)
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new).with(low, anything)
   end
 
-  it 'uses the exported image metadata without listing Azure or relying on database catalogue rows' do
-    expect(CandidatePool::SyncAzure).not_to receive(:new)
-    service.run
-    expect(mapping.metadata).to eq(metadata)
-    expect(mapping.locations).to eq(locations)
-  end
-
-  it 'selects a subject whose score equals the threshold' do
-    data[external_id]['0'] = [0.8]
-    service.run
-    expect(job.reload.selection['selected']).to eq([external_id])
-  end
-
-  it 'ignores prediction samples after sample 0' do
-    data[external_id]['1'] = [0.99]
-    data[external_id]['0'] = [0.2]
-    service.run
-    expect(job.reload.selection['scores'][external_id]).to eq(0.2)
-    expect(api).not_to have_received(:post)
-  end
-
-  it 'rejects a missing sample or score before saving mappings or changing Panoptes' do
-    [{}, { '0' => [] }, nil].each do |result|
-      data[external_id] = result
-      expect { service.run }.to raise_error(ArgumentError, /sample 0/)
+  it 'recomputes the same exact random sample after failure without saving a selection' do
+    manifest
+    3.times do |index|
+      subject = uploaded_subject("extra-#{index}.jpg")
+      manifest << ["https://images.example.com/#{subject.blob_storage_location}", {
+        project_id: 1, subject_id: subject.id.to_s, mime_type: 'image/jpeg', metadata: subject.metadata
+      }.to_json]
+      data[subject.id.to_s] = { '0' => [0.1] }
     end
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
-    expect(api).not_to have_received(:delete)
-  end
-
-  it 'rejects scores outside the probability range' do
-    [-0.1, 1.1, nil, 'bad'].each do |score|
-      data[external_id] = { '0' => [score] }
-      expect { service.run }.to raise_error(ArgumentError, /finite number/)
+    job.update!(randomisation_factor: 1)
+    chosen = []
+    allow(CandidatePool::RegisterSubject).to receive(:new) do |subject, _url|
+      chosen << subject.id
+      double(run: subject.update!(zooniverse_subject_id: 1000 + subject.id, panoptes_upload_completed_at: Time.current))
     end
-    expect(api).not_to have_received(:post)
+    allow(client).to receive(:add_subjects_to_subject_set).and_raise(StandardError, 'membership failed')
+    expect { service.run }.to raise_error('membership failed')
+    first_attempt = chosen.dup
+    expect(first_attempt.size).to eq(2) # One above threshold, exactly one random Subject below it.
+    expect(first_attempt).to include(high.id)
+    expect(job.reload.applied_at).to be_nil
+    chosen.clear
+    allow(client).to receive(:add_subjects_to_subject_set)
+    described_class.new(job).run
+    expect(chosen).to eq(first_attempt)
+    expect(job.reload.applied_at).to be_present
   end
 
-  it 'rejects missing or unexpected result identities before saving mappings or changing memberships' do
-    data.delete(external_id)
-    data['unexpected'] = { '0' => [0.9] }
-    expect { service.run }.to raise_error(ArgumentError, /every candidate subject/)
-    expect(job.reload.selection).to be_nil
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
-    expect(api).not_to have_received(:delete)
+  it 'uploads and adds selected Subjects in batches of at most ten' do
+    manifest
+    11.times do |index|
+      subject = uploaded_subject("selected-#{index}.jpg")
+      manifest << ["https://images.example.com/#{subject.blob_storage_location}", {
+        project_id: 1, subject_id: subject.id.to_s, mime_type: 'image/jpeg', metadata: subject.metadata
+      }.to_json]
+      data[subject.id.to_s] = { '0' => [0.9] }
+    end
+    batches = []
+    allow(client).to receive(:add_subjects_to_subject_set) { |_set, ids| batches << ids }
+    service.run
+    expect(batches.map(&:size)).to eq([10, 2])
+    expect(batches.flatten.uniq.size).to eq(12)
+    expect(job.reload.applied_at).to be_present
   end
 
-  it 'rejects duplicate manifest identities' do
-    manifest << manifest.first
-    expect { service.run }.to raise_error(ArgumentError, /unique subject IDs/)
-    expect(api).not_to have_received(:post)
+  it 'skips an already applied job before downloading its files or calling Panoptes' do
+    job.update!(applied_at: Time.current)
+    service.run
+    expect(client).not_to have_received(:subject_set)
+    expect(WebMock).not_to have_requested(:get, job.manifest_url)
   end
 
-  it 'rejects an empty manifest instead of removing all current memberships' do
-    manifest.clear
-    data.clear
-    expect { service.run }.to raise_error(ArgumentError, /nonempty array/)
-    expect(api).not_to have_received(:delete)
-    expect(job.reload.selection).to be_nil
+  it 'rejects missing, extra, or malformed results before registration' do
+    [data.except(low.id.to_s), data.merge('unexpected' => { '0' => [0.9] }), []].each do |results|
+      stub_request(:get, job.results_url).to_return(body: { data: results }.to_json)
+      expect { described_class.new(job).run }.to raise_error(ArgumentError, /every manifest Subject/)
+    end
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
   end
 
-  it 'validates every selected image before registering any of them' do
-    manifest << ['http://example.com/bad.jpg', {
-      project_id: 1, subject_id: 'bad', mime_type: 'image/jpeg', metadata: {}
-    }.to_json]
-    data['bad'] = { '0' => [0.9] }
-    expect { service.run }.to raise_error(ActiveRecord::RecordInvalid)
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
-    expect(api).not_to have_received(:delete)
+  it 'rejects missing or invalid scores' do
+    [{}, { '0' => [] }, nil, { '0' => [-0.1] }, { '0' => [1.1] }, { '0' => ['bad'] }].each do |result|
+      data[high.id.to_s] = result
+      expect { service.run }.to raise_error(ArgumentError)
+    end
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
   end
 
-  it 'rejects a manifest belonging to another project' do
+  it 'rejects empty manifests and duplicate identities' do
+    [[], [manifest.first, manifest.first]].each do |rows|
+      stub_request(:get, job.manifest_url).to_return(body: rows.to_json)
+      expect { described_class.new(job).run }.to raise_error(ArgumentError)
+    end
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
+  end
+
+  it 'rejects a manifest from another project' do
     manifest.first[1] = JSON.parse(manifest.first.last).merge('project_id' => 99).to_json
     expect { service.run }.to raise_error(ArgumentError, /prediction project/)
-    expect(api).not_to have_received(:post)
+    expect(client).not_to have_received(:subject_set)
   end
 
-  it 'does not write mappings if the manifest cannot be downloaded' do
-    stub_request(:get, job.manifest_url).to_return(status: 404)
-    expect { service.run }.to raise_error(StandardError)
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
+  it 'rejects Subjects from another context before any registration' do
+    other = Context.create!(project_id: 2, workflow_id: 3, active_subject_set_id: 4, prediction_source: 'azure_catalogue')
+    low.update!(context: other)
+    expect { service.run }.to raise_error(ArgumentError, /belong to the prediction context/)
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
   end
 
-  it 'rejects invalid selected image URLs before any registration or membership changes' do
-    manifest.first[0] = 'https://example.com/selected.jpg?sig=expired'
-    expect { service.run }.to raise_error(ActiveRecord::RecordInvalid)
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
-    expect(api).not_to have_received(:delete)
+  it 'does not reject harmless metadata changes after prediction export' do
+    manifest
+    high.update!(metadata: { 'description' => 'updated' })
+    service.run
+    expect(CandidatePool::RegisterSubject).to have_received(:new).with(high, manifest.first.first)
+    expect(job.reload.applied_at).to be_present
   end
 
-  it 'rejects changed media for an existing mapping instead of reusing the wrong Panoptes subject' do
-    context.candidate_subjects.create!(external_id: external_id, metadata: metadata,
-                                     locations: [{ 'image/png' => 'https://example.com/different.png' }], zooniverse_subject_id: 101)
-    expect { service.run }.to raise_error(ArgumentError, /different media or metadata/)
-    expect(api).not_to have_received(:delete)
+  it 'rejects an active set in another project before registration' do
+    allow(client).to receive(:subject_set).and_return('links' => { 'project' => '99' })
+    expect { service.run }.to raise_error(ArgumentError, /prediction project/)
+    expect(CandidatePool::RegisterSubject).not_to have_received(:new)
+  end
+
+  it 'does not activate a Subject with an existing Panoptes ID and an incomplete upload' do
+    high.update!(zooniverse_subject_id: 101)
+    allow(CandidatePool::RegisterSubject).to receive(:new).and_return(double(run: nil))
+    expect { service.run }.to raise_error(CandidatePool::RegisterSubject::UploadFailed, /media upload is incomplete/)
+    expect(client).not_to have_received(:add_subjects_to_subject_set)
+    expect(job.reload.applied_at).to be_nil
+  end
+
+  it 'does not mark the job applied or add memberships if media registration fails' do
+    allow(CandidatePool::RegisterSubject).to receive(:new).and_raise(CandidatePool::RegisterSubject::UploadFailed, 'upload failed')
+    expect { service.run }.to raise_error(CandidatePool::RegisterSubject::UploadFailed)
+    expect(job.reload.applied_at).to be_nil
     expect(client).not_to have_received(:add_subjects_to_subject_set)
   end
-
-  it 'rejects a target subject set from a different project before saving mappings' do
-    allow(client).to receive(:subject_set).and_return('links' => { 'project' => '99' })
-    expect { service.run }.to raise_error(ArgumentError, /project/)
-    expect(context.candidate_subjects.count).to eq(1)
-    expect(api).not_to have_received(:post)
-  end
-
-  it 'saves a registration attempt before sending the request and blocks ambiguous retries' do
-    allow(api).to receive(:post) do
-      expect(mapping.registration_started_at).to be_present
-      raise Timeout::Error
-    end
-    expect { service.run }.to raise_error(Timeout::Error)
-    expect(mapping.reload.zooniverse_subject_id).to be_nil
-    expect { service.run }.to raise_error(ArgumentError, /unresolved registration/)
-    expect(api).to have_received(:post).once
-  end
-
-  it 'samples under-threshold subjects once and preserves that decision after an apply failure' do
-    job.update!(randomisation_factor: 1)
-    allow(client).to receive(:add_subjects_to_subject_set).and_raise(StandardError, 'apply failed')
-    expect { service.run }.to raise_error(StandardError, 'apply failed')
-    expect(job.reload.selection['random_sample']).to eq([previous.external_id])
-    expect(job.selection['selected']).to match_array([external_id, previous.external_id])
-    allow(client).to receive(:add_subjects_to_subject_set)
-    described_class.new(job, panoptes_client: client).run
-    expect(api).not_to have_received(:delete)
-    expect(api).to have_received(:post).once
-  end
-
-  it 'prevents an older retry from undoing a newer run after partial application' do
-    allow(client).to receive(:add_subjects_to_subject_set).and_raise(StandardError, 'membership failed')
-    expect { service.run }.to raise_error(StandardError, 'membership failed')
-    current_ids << '101'
-    newer = job.dup
-    newer.selection = { 'selected' => [previous.external_id] }
-    newer.save!
-    allow(client).to receive(:add_subjects_to_subject_set)
-    described_class.new(newer, panoptes_client: client).run
-
-    service.run
-
-    expect(job.reload.message).to eq("Superseded by prediction job #{newer.id}")
-    expect(client).to have_received(:add_subjects_to_subject_set).with(3, ['101']).once
-    expect(api).to have_received(:delete).with('/subject_sets/3/links/subjects/101').once
-    expect(api).to have_received(:post).once
-  end
-
 end

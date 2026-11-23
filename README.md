@@ -62,6 +62,8 @@ https://<owner>.github.io/<repository>/new-workflow-configuration/
 
 ## Admin UI
 
+For importing Azure-hosted images, selecting Subjects for Panoptes, and reusing images for training, see [Azure-hosted subjects and CSV imports](docs/csv-subject-import.md).
+
 KaDE includes a server-rendered Rails admin surface for internal operators. When running locally through Docker Compose, open `http://localhost:3001/admin`.
 
 ### Authentication

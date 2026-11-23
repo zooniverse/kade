@@ -6,6 +6,7 @@ module RemoteFile
 
     def self.stream_to_tempfile(url)
       Tempfile.create('remote-file') do |file|
+        file.binmode
         HTTParty.get(url, stream_body: true) do |fragment|
           # follow redirects and keep processing
           next if [301, 302].include?(fragment.code)

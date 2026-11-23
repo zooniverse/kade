@@ -3,8 +3,8 @@ class Context < ApplicationRecord
     'probability_threshold' => 0.8, 'randomisation_factor' => 0.2
   }.freeze
 
+  has_many :subject_imports, dependent: :restrict_with_exception
   has_many :subjects, dependent: :restrict_with_exception
-  has_many :candidate_subjects, dependent: :restrict_with_exception
   has_many :prediction_jobs, dependent: :restrict_with_exception
 
   validates :workflow_id, uniqueness: { scope: :project_id, message: 'Workflow and project must be unique' }

@@ -5,7 +5,7 @@ class ProcessPredictionResultsJob
 
   def perform(prediction_job_id)
     prediction_job = PredictionJob.find(prediction_job_id)
-    if prediction_job.catalogue_snapshot
+    if prediction_job.context&.azure_catalogue?
       CandidatePool::ProcessResults.new(prediction_job).run
       return
     end

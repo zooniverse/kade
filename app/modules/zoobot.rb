@@ -25,6 +25,11 @@ module Zoobot
       "#{prefix}/#{File.basename(image_url)}"
     end
 
+    def self.container_blob_path(blob_storage_location)
+      mount_root = ENV.fetch('AZ_BATCH_NODE_MOUNTS_DIR', '/mnt/batch/tasks/fsmounts')
+      File.join(mount_root, blob_storage_location)
+    end
+
     def self.path_key(workflow_id)
       "/#{CONTAINER_CATALOG_PATH_PREFIX}/workflow-#{workflow_id}"
     end

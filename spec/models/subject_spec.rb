@@ -22,6 +22,39 @@ RSpec.describe Subject, type: :model do
     expect(model).to be_invalid
   end
 
+  it 'persists an uploaded subject without a Panoptes ID' do
+    model.assign_attributes(zooniverse_subject_id: nil, locations: [],
+                            blob_storage_location: 'training/catalogues/test/galaxy_zoo/cosmic_dawn/image.jpg',
+                            upload_content_type: 'image/jpeg')
+    model.save!
+
+    expect(model.reload.zooniverse_subject_id).to be_nil
+    expect(model.blob_storage_location).to eq('training/catalogues/test/galaxy_zoo/cosmic_dawn/image.jpg')
+  end
+
+  it 'allows multiple uploaded subjects without Panoptes IDs in the same context' do
+    %w[first.jpg second.jpg].each do |filename|
+      described_class.create!(context_id: 1, blob_storage_location: "training/images/#{filename}", upload_content_type: 'image/jpeg')
+    end
+
+    expect(described_class.where(context_id: 1, zooniverse_subject_id: nil).count).to eq(2)
+  end
+
+  it 'requires a Panoptes ID when the blob location is blank' do
+    model.assign_attributes(zooniverse_subject_id: nil, blob_storage_location: ' ')
+
+    expect(model).to be_invalid
+  end
+
+  it 'preserves the blob location when a Panoptes ID is assigned' do
+    model.assign_attributes(zooniverse_subject_id: nil, blob_storage_location: 'training/images/image.jpg', upload_content_type: 'image/jpeg')
+    model.save!
+    model.update!(zooniverse_subject_id: 123)
+
+    expect(model.reload.blob_storage_location).to eq('training/images/image.jpg')
+    expect(model.zooniverse_subject_id).to eq(123)
+  end
+
   it 'is invalid without a context_id' do
     model.context_id = nil
     expect(model).to be_invalid

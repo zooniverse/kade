@@ -1,0 +1,6 @@
+<h2>Import CSV subjects for Context <%= @context.id %></h2>
+<p>Project <%= @context.project_id %>, workflow <%= @context.workflow_id %>: <%= @context.module_name %> / <%= @context.extractor_name %></p>
+<p>First upload the images to Azure under <code><%= @storage_prefix %>&lt;filename&gt;</code>. Then select their CSV and choose the filename column below.</p>
+<p>KaDE checks the folder in the background. Only existing, supported, nonempty images create Subjects. Existing matching Subjects are reused.</p>
+<%= render 'form' %>
+<%= link_to 'Back to context', admin_context_path(@context), class: 'btn btn-default' %>

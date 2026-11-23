@@ -57,7 +57,12 @@ Rails.application.routes.draw do
 
   resources :training_jobs, only: %i[index show]
 
-  resources :contexts, only: %i[index show update]
+  resources :contexts, only: %i[index show update] do
+    resources :subject_imports, only: %i[create show] do
+      get :configuration, on: :collection
+      post :retry_import, path: 'retry', on: :member
+    end
+  end
 
   namespace :admin do
     root 'contexts#index'
@@ -68,6 +73,9 @@ Rails.application.routes.draw do
       end
 
       resources :label_extractor_definitions, only: %i[index], module: :contexts
+      resources :subject_uploads, only: %i[new create show] do
+        post :retry_import, path: 'retry', on: :member
+      end
     end
     resources :label_extractor_definitions, only: %i[index new create edit update destroy]
     resources :subjects, only: %i[index show]
