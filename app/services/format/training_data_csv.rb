@@ -26,9 +26,10 @@ module Format
         reduced_subject = Subject.find(grouped_reduction.subject_id)
 
         image_path = if reduced_subject.blob_storage_location.present?
-                       Zoobot::Storage.container_blob_path(reduced_subject.blob_storage_location)
+                       Zoobot::Storage.container_blob_path(reduced_subject.blob_storage_location.first.fetch('location'))
                      else
-                       raise MissingLocationData, "For subject id: #{reduced_subject.id}" if reduced_subject.locations.blank?
+                       raise MissingLocationData,
+                             "For subject id: #{reduced_subject.id}" if reduced_subject.locations.blank?
 
                        # Preserve the existing first-image behavior for Panoptes-only Subjects.
                        image_url = reduced_subject.locations.first.values.first

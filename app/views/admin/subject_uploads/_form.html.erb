@@ -9,8 +9,16 @@
   <p class="alert alert-warning" data-upload-error role="alert" hidden></p>
   <div data-upload-column hidden>
     <p data-upload-filename></p>
-    <label for="filename-column">Filename column</label>
-    <select id="filename-column" name="subject_import[filename_column]" required data-upload-filename-column></select>
+    <label for="filename-column">Image filename columns</label>
+    <p>Choose an image column. Use + to add another. Images follow CSV column order; every selected cell must contain a filename.</p>
+    <div class="subject-upload-columns">
+      <div data-upload-column-inputs>
+        <div class="subject-upload-column-row">
+          <select id="filename-column" name="subject_import[filename_columns][]" required data-upload-filename-column aria-label="Image filename column 1"></select>
+        </div>
+      </div>
+      <button type="button" class="btn btn-default" data-upload-add-column aria-label="Add image filename column">+</button>
+    </div>
   </div>
   <section data-upload-preview hidden>
     <h3 data-upload-preview-title></h3>

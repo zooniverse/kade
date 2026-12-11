@@ -1,6 +1,6 @@
 <h2>CSV import <%= @import.id %> for Context <%= @context.id %></h2>
 <p>Folder: <code><%= @import.storage_prefix %></code></p>
-<p>Filename column: <%= @import.filename_column %></p>
+<p>Filename columns: <%= @import.filename_columns.join(', ') %></p>
 <section data-import-status data-status-url="<%= admin_context_subject_upload_path(@context, @import, format: :json) %>"
   data-retry-url="<%= retry_import_admin_context_subject_upload_path(@context, @import) %>">
   <div data-import-loading role="status"><progress class="subject-upload-progress" aria-label="Import progress" data-import-bar></progress> <span data-import-summary>Loading import status…</span></div>

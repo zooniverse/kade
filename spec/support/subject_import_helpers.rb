@@ -8,7 +8,7 @@ module SubjectImportHelpers
   end
 
   def create_import(context, csv: "Image,#id\ncat.jpg,001\n", column: 'Image')
-    with_manifest(csv) { |file| SubjectImport.submit!(context: context, file: file, filename_column: column) }
+    with_manifest(csv) { |file| SubjectImport.submit!(context: context, file: file, filename_columns: column) }
   end
 end
 

@@ -7,11 +7,13 @@ RSpec.describe 'Uploaded Subject prediction workers' do
   self.use_transactional_tests = false
 
   let(:context_record) do
-    Context.create!(project_id: 99_001, workflow_id: 99_001, active_subject_set_id: 3, prediction_source: 'azure_catalogue')
+    Context.create!(project_id: 99_001, workflow_id: 99_001, active_subject_set_id: 3, pool_subject_set_id: 4,
+                    prediction_source: 'azure_catalogue')
   end
   let!(:subject_record) do
-    context_record.subjects.create!(blob_storage_location: 'training/images/a.jpg', metadata: {},
-                                    upload_content_type: 'image/jpeg')
+    context_record.subjects.create!(
+      blob_storage_location: [{ 'location' => 'training/images/a.jpg', 'content_type' => 'image/jpeg' }], metadata: {}
+    )
   end
   let(:job) do
     PredictionJob.create!(context: context_record, state: 'completed', subject_set_id: 3,
@@ -32,10 +34,12 @@ RSpec.describe 'Uploaded Subject prediction workers' do
       project_id: context_record.project_id, subject_id: subject_record.id.to_s, mime_type: 'image/jpeg', metadata: {}
     }.to_json]]
     stub_request(:get, job.manifest_url).to_return(body: manifest.to_json)
-    stub_request(:get, job.results_url).to_return(body: { data: { subject_record.id.to_s => { '0' => [0.9] } } }.to_json)
+    stub_request(:get,
+                 job.results_url).to_return(body: { data: { subject_record.id.to_s => { '0' => [0.9] } } }.to_json)
     stub_request(:get, source_url).to_return(body: 'jpeg')
     stub_request(:put, upload_url).to_return(status: 201)
-    allow(api).to receive(:post).and_return('subjects' => [{ 'id' => '101', 'locations' => [{ 'image/jpeg' => upload_url }] }])
+    allow(api).to receive(:post).and_return('subjects' => [{ 'id' => '101',
+                                                             'locations' => [{ 'image/jpeg' => upload_url }] }])
     allow(client).to receive(:subject).with(101).and_return('locations' => locations)
     allow(client).to receive(:subject_set).and_return('links' => { 'project' => context_record.project_id.to_s })
     allow(client).to receive(:subjects).and_return([])
@@ -84,7 +88,7 @@ RSpec.describe 'Uploaded Subject prediction workers' do
   def block_reconciliation
     entered = Queue.new
     project_id = context_record.project_id.to_s
-    allow(client).to receive(:subject_set) do
+    allow(client).to receive(:subject_set).with(3) do
       entered << true
       Timeout.timeout(10) { @release.pop }
       { 'links' => { 'project' => project_id } }
@@ -134,6 +138,8 @@ RSpec.describe 'Uploaded Subject prediction workers' do
     expect(job.reload.applied_at).to be_present
     expect(api).to have_received(:post).once
     expect(client).to have_received(:add_subjects_to_subject_set).with(3, ['101']).once
+    expect(client).to have_received(:add_subjects_to_subject_set).with(4, ['101']).once
+    expect(api).not_to have_received(:delete)
   end
 
   it 'allows an older run to add its selection after a newer run without deleting existing members' do
@@ -154,6 +160,7 @@ RSpec.describe 'Uploaded Subject prediction workers' do
     expect(newer.reload.applied_at).to be_present
     expect(older.reload.applied_at).to be_present
     expect(client).to have_received(:add_subjects_to_subject_set).with(3, ['101'])
+    expect(client).to have_received(:add_subjects_to_subject_set).with(4, ['101']).once
     expect(api).not_to have_received(:delete)
   end
 

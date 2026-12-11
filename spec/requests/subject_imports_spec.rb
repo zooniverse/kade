@@ -17,6 +17,14 @@ RSpec.describe 'CSV import API', type: :request do
     allow(ENV).to receive(:fetch).with('AZURE_STORAGE_ACCOUNT_NAME').and_return('pocstorage')
   end
 
+  it 'accepts multiple filename columns and persists them for background processing' do
+    with_manifest("Front,Back\ncat.jpg,back.png\n") do |file|
+      post path, params: { subject_import: { manifest: file, filename_columns: %w[Front Back] } }, headers: headers
+    end
+    expect(response).to have_http_status(:accepted)
+    expect(SubjectImport.find(response.parsed_body.fetch('id')).filename_columns).to eq(%w[Front Back])
+  end
+
   it 'requires API authentication' do
     get "#{path}/configuration"
     expect(response).to have_http_status(:unauthorized)
@@ -32,12 +40,12 @@ RSpec.describe 'CSV import API', type: :request do
 
   it 'uses the same CSV importer as the admin UI and exposes persistent status and retry' do
     with_manifest do |file|
-      post path, params: { subject_import: { manifest: file, filename_column: 'Image' } }, headers: headers
+      post path, params: { subject_import: { manifest: file, filename_columns: ['Image'] } }, headers: headers
     end
     expect(response).to have_http_status(:accepted)
     url = response.parsed_body.fetch('status_url')
     import = SubjectImport.find(response.parsed_body.fetch('id'))
-    expect(import.filename_column).to eq('Image')
+    expect(import.filename_columns).to eq(['Image'])
     get url, headers: headers
     expect(response.parsed_body).to include('status' => 'queued', 'context_id' => context.id)
     post "#{url}/retry", headers: headers
@@ -62,7 +70,7 @@ RSpec.describe 'CSV import API', type: :request do
   it 'reports storage failures clearly without saving Subjects or queueing an import' do
     allow(ActiveStorage::Blob).to receive(:create_and_upload!).and_raise(StandardError, 'Storage unavailable')
     with_manifest do |file|
-      post path, params: { subject_import: { manifest: file, filename_column: 'Image' } }, headers: headers
+      post path, params: { subject_import: { manifest: file, filename_columns: ['Image'] } }, headers: headers
     end
     expect(response).to have_http_status(:service_unavailable)
     expect(response.parsed_body.fetch('error')).to include('Could not store the CSV')
@@ -72,10 +80,15 @@ RSpec.describe 'CSV import API', type: :request do
 
   it 'paginates results and prevents access through another context' do
     import = create_import(context)
-    import.update!(status: 'completed', results: (1..120).map { |i| { 'row' => i + 1, 'filename' => "#{i}.jpg", 'status' => 'missing' } })
+    results = (1..120).map do |i|
+      { 'row' => i + 1, 'filename' => "#{i}.jpg", 'status' => 'missing' }
+    end
+    import.update!(status: 'completed', results: results)
     get "#{path}/#{import.id}", params: { page: 2, page_size: 50 }, headers: headers
     expect(response.parsed_body).to include('page' => 2, 'total_pages' => 3)
     expect(response.parsed_body.fetch('results').first.fetch('filename')).to eq('51.jpg')
-    expect { get "/contexts/2/subject_imports/#{import.id}", headers: headers }.to raise_error(ActiveRecord::RecordNotFound)
+    expect {
+      get "/contexts/2/subject_imports/#{import.id}", headers: headers
+    }.to raise_error(ActiveRecord::RecordNotFound)
   end
 end

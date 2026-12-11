@@ -6,14 +6,16 @@ class SubjectImport < ApplicationRecord
   belongs_to :context
   has_one_attached :manifest
 
-  validates :filename_column, :storage_prefix, presence: true
+  validates :filename_columns, :storage_prefix, presence: true
   validates :status, inclusion: { in: %w[queued running completed failed] }
 
-  def self.submit!(context:, file:, filename_column:)
+  def self.submit!(context:, file:, filename_columns:)
     unless file.respond_to?(:read) && file.respond_to?(:original_filename) && File.extname(file.original_filename).casecmp?('.csv')
       raise ArgumentError, 'Choose one CSV manifest'
     end
-    raise ArgumentError, 'Choose the filename column' if filename_column.blank?
+
+    filename_columns = Array(filename_columns).reject(&:blank?).uniq
+    raise ArgumentError, 'Choose the filename columns' if filename_columns.empty?
 
     file.rewind
     prefix = SubjectUploads::BlobStorage.prefix_for(context)
@@ -28,7 +30,7 @@ class SubjectImport < ApplicationRecord
       raise StorageError, 'Could not store the CSV. Check Azure storage settings and access, then submit it again.'
     end
     record = transaction do
-      import = create!(context: context, filename_column: filename_column, storage_prefix: prefix)
+      import = create!(context: context, filename_columns: filename_columns, storage_prefix: prefix)
       import.manifest.attach(blob)
       import
     end
@@ -56,7 +58,7 @@ class SubjectImport < ApplicationRecord
     page = [page.to_i, 1].max
     page_size = page_size.to_i.clamp(1, 100)
     {
-      id: id, context_id: context_id, status: status, filename_column: filename_column,
+      id: id, context_id: context_id, status: status, filename_columns: filename_columns,
       storage_prefix: storage_prefix, total_rows: total_rows, processed_rows: processed_rows,
       counts: counts, error: error, page: page, page_size: page_size,
       total_pages: [(results.size.to_f / page_size).ceil, 1].max,

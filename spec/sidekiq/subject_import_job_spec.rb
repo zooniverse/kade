@@ -26,9 +26,9 @@ RSpec.describe SubjectImportJob do
     expect(record.processed_rows).to eq(4)
     expect(record.results.map { |row| row.fetch('status') }).to eq(%w[imported missing failed failed])
     subject = context.subjects.find(record.results.first.fetch('subject_id'))
-    expect(subject).to have_attributes(zooniverse_subject_id: nil, metadata: { 'Image' => 'cat.jpg', '#id' => '001' },
-                                       upload_content_type: 'image/jpeg')
-    expect(subject.blob_storage_location).to eq("#{record.storage_prefix}cat.jpg")
+    expect(subject).to have_attributes(zooniverse_subject_id: nil, metadata: { 'Image' => 'cat.jpg', '#id' => '001' })
+    expect(subject.blob_storage_location).to eq([{ 'location' => "#{record.storage_prefix}cat.jpg",
+                                                   'content_type' => 'image/jpeg' }])
   end
 
   it 'reuses Subjects across CSVs, size changes and duplicate rows, preserving the Panoptes ID' do
@@ -83,18 +83,69 @@ RSpec.describe SubjectImportJob do
   it 'reuses committed Subjects after a worker failure partway through creation' do
     record = create_import(context, csv: "Image,#id\ncat.jpg,001\nnew.jpg,002\n")
     images['new.jpg'] = properties
-    original = SubjectUploads::Create.method(:new)
-    allow(SubjectUploads::Create).to receive(:new) do |*args|
+    allow(SubjectUploads::Create).to receive(:new).and_wrap_original do |original, *args|
       raise 'worker failure' if args[1].fetch('filename') == 'new.jpg'
 
       original.call(*args)
     end
     expect { described_class.new.perform(record.id) }.to raise_error(RuntimeError, 'worker failure')
     expect(record.reload.status).to eq('failed')
-    expect(context.subjects.where(blob_storage_location: "#{record.storage_prefix}cat.jpg").count).to eq(1)
+    expect(context.subjects.where("blob_storage_location->0->>'location' = ?",
+                                  "#{record.storage_prefix}cat.jpg").count).to eq(1)
     allow(SubjectUploads::Create).to receive(:new).and_call_original
     expect { described_class.new.perform(record.id) }.to change(Subject, :count).by(1)
     expect(record.reload.counts).to eq('already_imported' => 1, 'imported' => 1)
+  end
+
+  it 'imports all images as one Subject, and reimports without duplicating it' do
+    record = create_import(context, csv: "Front,Back,#id\ncat.jpg,back.png,001\n", column: %w[Front Back])
+    images['back.png'] = properties.merge(content_type: 'image/png')
+    expect { described_class.new.perform(record.id) }.to change(Subject, :count).by(1)
+    subject = context.subjects.find(record.reload.results.sole.fetch('subject_id'))
+    expect(subject.blob_storage_location).to eq([
+                                                  { 'location' => "#{record.storage_prefix}cat.jpg",
+                                                    'content_type' => 'image/jpeg' },
+                                                  { 'location' => "#{record.storage_prefix}back.png",
+                                                    'content_type' => 'image/png' }
+                                                ])
+    expect(storage).to have_received(:find_images).with(record.storage_prefix, %w[cat.jpg back.png])
+    repeated = create_import(context, csv: record.manifest.download, column: %w[Front Back])
+    expect { described_class.new.perform(repeated.id) }.not_to change(Subject, :count)
+    expect(repeated.reload.counts).to eq('already_imported' => 1)
+  end
+
+  it 'imports repeated filenames once and reuses the Subject when either duplicate column is selected' do
+    csv = "Front,!filename\ncat.jpg,cat.jpg\n"
+    record = create_import(context, csv: csv, column: %w[Front !filename])
+    expect { described_class.new.perform(record.id) }.to change(Subject, :count).by(1)
+    subject = context.subjects.find(record.reload.results.sole.fetch('subject_id'))
+    expect(subject.blob_storage_location).to eq([{ 'location' => "#{record.storage_prefix}cat.jpg",
+                                                   'content_type' => 'image/jpeg' }])
+    expect(subject.metadata).to eq('Front' => 'cat.jpg', '!filename' => 'cat.jpg')
+    expect(storage).to have_received(:find_images).with(record.storage_prefix, ['cat.jpg']).once
+
+    repeated = create_import(context, csv: csv, column: ['!filename'])
+    expect { described_class.new.perform(repeated.id) }.not_to change(Subject, :count)
+    expect(repeated.reload.counts).to eq('already_imported' => 1)
+  end
+
+  it 'does not create a partial Subject when an additional image is missing or invalid' do
+    record = create_import(context, csv: "Front,Back\ncat.jpg,back.png\n", column: %w[Front Back])
+    expect { described_class.new.perform(record.id) }.not_to change(Subject, :count)
+    expect(record.reload.results.sole).to include('status' => 'missing', 'reason' => /back.png/)
+    images['back.png'] = properties.merge(content_length: 0)
+    record.retry_import!
+    expect { described_class.new.perform(record.id) }.not_to change(Subject, :count)
+    expect(record.reload.results.sole).to include('status' => 'failed', 'reason' => /empty/)
+  end
+
+  it 'rejects a changed image list rather than changing an existing Subject' do
+    record = create_import(context, csv: "Front,Back\ncat.jpg,back.png\n", column: %w[Front Back])
+    images['back.png'] = properties.merge(content_type: 'image/png')
+    described_class.new.perform(record.id)
+    changed = create_import(context, csv: record.manifest.download, column: ['Front'])
+    expect { described_class.new.perform(changed.id) }.not_to change(Subject, :count)
+    expect(changed.reload.results.sole).to include('status' => 'failed', 'reason' => /different image or metadata/)
   end
 
   it 'checks thousands of rows through one folder lookup and paginates saved results' do
@@ -102,7 +153,8 @@ RSpec.describe SubjectImportJob do
     record = create_import(context, csv: csv)
     allow(storage).to receive(:find_images).and_return({})
     expect { described_class.new.perform(record.id) }.not_to change(Subject, :count)
-    expect(storage).to have_received(:find_images).once.with(record.storage_prefix, an_object_having_attributes(size: 3000))
+    expect(storage).to have_received(:find_images).once.with(record.storage_prefix,
+                                                             an_object_having_attributes(size: 3000))
     expect(record.reload.counts).to eq('missing' => 3000)
     expect(record.report(page: 2, page_size: 50)).to include(total_pages: 60)
     expect(record.report(page: 2)[:results].first.fetch('filename')).to eq('image-51.jpg')

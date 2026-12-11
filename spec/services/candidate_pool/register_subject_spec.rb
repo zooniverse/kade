@@ -3,10 +3,12 @@
 require 'rails_helper'
 
 RSpec.describe CandidatePool::RegisterSubject do
-  let(:context) { Context.create!(project_id: 1, workflow_id: 2, active_subject_set_id: 3, prediction_source: 'azure_catalogue') }
+  let(:context) {
+    Context.create!(project_id: 1, workflow_id: 2, active_subject_set_id: 3, prediction_source: 'azure_catalogue')
+  }
   let!(:subject_record) do
-    context.subjects.create!(blob_storage_location: 'training/catalogues/test/galaxy_zoo/cosmic_dawn/cat.jpg',
-                             metadata: { 'Filename' => 'cat.jpg' }, upload_content_type: 'image/jpeg')
+    context.subjects.create!(blob_storage_location: [{ 'location' => 'training/catalogues/test/galaxy_zoo/cosmic_dawn/cat.jpg', 'content_type' => 'image/jpeg' }],
+                             metadata: { 'Filename' => 'cat.jpg' })
   end
   let(:source_url) { 'https://images.example.com/cat.jpg' }
   let(:upload_url) { 'https://panoptesuploads.blob.core.windows.net/public/subject_location/cat.jpeg?sig=secret' }
@@ -19,7 +21,10 @@ RSpec.describe CandidatePool::RegisterSubject do
   before do
     allow(Panoptes::Api).to receive(:client).and_return(client)
     stub_request(:get, source_url).to_return(body: 'jpeg')
-    stub_request(:put, upload_url).with(body: 'jpeg', headers: { 'Content-Type' => 'image/jpeg', 'x-ms-blob-type' => 'BlockBlob' })
+    stub_request(:put, upload_url).with(body: 'jpeg',
+                                        headers: {
+                                          'Content-Type' => 'image/jpeg', 'x-ms-blob-type' => 'BlockBlob'
+                                        })
                                   .to_return(status: 201)
     allow(api).to receive(:post).and_return('subjects' => [remote])
     allow(client).to receive(:subject).with(101).and_return('id' => '101', 'locations' => locations)
@@ -41,7 +46,7 @@ RSpec.describe CandidatePool::RegisterSubject do
     expect { service.run }.not_to(change(Subject, :count))
     expect(subject_record.reload.locations).to eq(locations)
     expect(subject_record.panoptes_upload_completed_at).to be_present
-    expect(subject_record.blob_storage_location).to end_with('/cat.jpg')
+    expect(subject_record.blob_storage_location.first.fetch('location')).to end_with('/cat.jpg')
   end
 
   it 'does nothing on a retry after a successful media upload' do
@@ -79,7 +84,10 @@ RSpec.describe CandidatePool::RegisterSubject do
     expect { service.run }.to raise_error(Timeout::Error)
     expect(subject_record.reload.panoptes_registration_started_at).to be_present
     expect(subject_record.zooniverse_subject_id).to be_nil
-    expect { described_class.new(subject_record, source_url).run }.to raise_error(described_class::UploadFailed, /unresolved Panoptes registration/)
+    expect {
+      described_class.new(subject_record,
+                          source_url).run
+    }.to raise_error(described_class::UploadFailed, /unresolved Panoptes registration/)
     expect(api).to have_received(:post).once
   end
 
@@ -93,10 +101,52 @@ RSpec.describe CandidatePool::RegisterSubject do
   it 'streams binary image bytes with their actual request length' do
     bytes = "\xFF\xD8\xFF\xE0\x00JPEG\xFF\xD9".b
     stub_request(:get, source_url).to_return(body: bytes)
-    transfer = stub_request(:put, upload_url).with(body: bytes, headers: { 'Content-Length' => bytes.bytesize.to_s }).to_return(status: 201)
+    transfer = stub_request(:put, upload_url).with(body: bytes,
+                                                   headers: { 'Content-Length' => bytes.bytesize.to_s }).to_return(status: 201)
     service.run
     expect(transfer).to have_been_requested.once
     expect(subject_record.reload.panoptes_upload_completed_at).to be_present
+  end
+
+  it 'uploads every image in order with its own content type to one Panoptes Subject' do
+    subject_record.update!(blob_storage_location: subject_record.blob_storage_location + [
+      { 'location' => 'uploads/test/back.png', 'content_type' => 'image/png' },
+      { 'location' => 'uploads/test/third.jpg', 'content_type' => 'image/jpeg' }
+    ])
+    storage = instance_double(SubjectUploads::BlobStorage)
+    allow(SubjectUploads::BlobStorage).to receive(:new).and_return(storage)
+    transfers = [['back.png', 'image/png', 'png'], ['third.jpg', 'image/jpeg', 'third jpeg']].map do |name, type, bytes|
+      source = "https://images.example.com/#{name}"
+      destination = "https://panoptesuploads.blob.core.windows.net/public/#{name}?sig=secret"
+      allow(storage).to receive(:public_url).with("uploads/test/#{name}").and_return(source)
+      stub_request(:get, source).to_return(body: bytes)
+      remote['locations'] << { type => destination }
+      locations << { type => "https://panoptes-uploads.zooniverse.org/#{name}" }
+      stub_request(:put, destination).with(body: bytes, headers: { 'Content-Type' => type }).to_return(status: 201)
+    end
+
+    service.run
+
+    expect(api).to have_received(:post).with(
+      '/subjects', subjects: hash_including(locations: ['image/jpeg', 'image/png', 'image/jpeg'])
+    ).once
+    transfers.each { |transfer| expect(transfer).to have_been_requested.once }
+    expect(subject_record.reload.locations).to eq(locations)
+    expect(subject_record.panoptes_upload_completed_at).to be_present
+  end
+
+  it 'does not mark a multi-image upload complete if a later image fails' do
+    subject_record.update!(blob_storage_location: subject_record.blob_storage_location + [{
+      'location' => 'uploads/test/back.png', 'content_type' => 'image/png'
+    }])
+    storage = instance_double(SubjectUploads::BlobStorage, public_url: 'https://images.example.com/back.png')
+    allow(SubjectUploads::BlobStorage).to receive(:new).and_return(storage)
+    remote['locations'] << { 'image/png' => 'https://panoptesuploads.blob.core.windows.net/public/back.png' }
+    stub_request(:get, 'https://images.example.com/back.png').to_return(status: 404)
+    expect { service.run }.to raise_error(RemoteFile::Reader::Failed)
+    expect(subject_record.reload.zooniverse_subject_id).to eq(101)
+    expect(subject_record.panoptes_upload_completed_at).to be_nil
+    expect(client).not_to have_received(:subject)
   end
 
   it 'rejects invalid media URLs instead of sending image bytes to an insecure endpoint' do

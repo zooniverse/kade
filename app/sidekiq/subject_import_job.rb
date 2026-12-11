@@ -24,23 +24,28 @@ class SubjectImportJob
 
   def process(import)
     import.update!(status: 'running', total_rows: 0, processed_rows: 0, counts: {}, results: [], error: nil)
-    rows = SubjectUploads::ParseManifest.new(import.manifest.download, import.filename_column).run
+    rows = SubjectUploads::ParseManifest.new(import.manifest.download, import.filename_columns).run
     import.update!(total_rows: rows.size)
-    images = SubjectUploads::BlobStorage.new.find_images(import.storage_prefix, rows.map { |row| row.fetch('filename') })
+    filenames = rows.flat_map { |row| row.fetch('filenames') }
+    images = SubjectUploads::BlobStorage.new.find_images(import.storage_prefix, filenames)
     results = []
     counts = Hash.new(0)
     rows.each do |row|
-      result = row.slice('row', 'filename')
-      if images.key?(row.fetch('filename'))
+      result = row.slice('row', 'filename', 'filenames')
+      filenames = row.fetch('filenames')
+      missing = filenames.reject { |filename| images.key?(filename) }
+      if missing.empty?
         begin
-          subject, status = SubjectUploads::Create.new(import.context, row,
-                                                       "#{import.storage_prefix}#{row.fetch('filename')}", images.fetch(row.fetch('filename'))).run
+          locations = filenames.map { |filename| "#{import.storage_prefix}#{filename}" }
+          properties = filenames.map { |filename| images.fetch(filename) }
+          subject, status = SubjectUploads::Create.new(import.context, row, locations, properties).run
           result.merge!('status' => status, 'subject_id' => subject.id)
         rescue ArgumentError, ActiveRecord::RecordInvalid => e
           result.merge!('status' => 'failed', 'reason' => e.message)
         end
       else
-        result.merge!('status' => 'missing', 'reason' => 'Image not found in the expected Azure folder')
+        result.merge!('status' => 'missing',
+                      'reason' => "Images not found in the expected Azure folder: #{missing.join(', ')}")
       end
       results << result
       counts[result.fetch('status')] += 1
@@ -50,7 +55,8 @@ class SubjectImportJob
     import.update!(status: 'completed')
   rescue SubjectUploads::ParseManifest::ValidationError => e
     # Retrying the same invalid CSV cannot fix it. Keep an actionable result for the admin.
-    import.update!(status: 'failed', error: "#{e.message}. Submit a new import with a corrected CSV or the correct filename column.")
+    import.update!(status: 'failed',
+                   error: "#{e.message}. Submit a new import with a corrected CSV or the correct filename column.")
   rescue StandardError => e
     Rails.logger.error("Subject import #{import.id} failed: #{e.class}")
     # Keep permission/connection failures distinct from missing images. No Azure error bodies or signed URLs in UI errors.

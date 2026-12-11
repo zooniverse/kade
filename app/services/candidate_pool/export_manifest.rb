@@ -16,16 +16,16 @@ module CandidatePool
 
       @context.validate!
       subjects = @context.subjects.where(zooniverse_subject_id: nil)
-                         .where.not(blob_storage_location: [nil, '']).order(:id).to_a
+                         .where("blob_storage_location <> '[]'::jsonb").order(:id).to_a
       raise ArgumentError, 'No unregistered imported Subjects for this context' if subjects.empty?
 
       storage = SubjectUploads::BlobStorage.new
 
       manifest_rows = subjects.map do |subject|
-        [storage.public_url(subject.blob_storage_location), JSON.generate(
+        [storage.public_url(subject.blob_storage_location.first.fetch('location')), JSON.generate(
           project_id: @context.project_id,
           subject_id: subject.id.to_s,
-          mime_type: subject.upload_content_type,
+          mime_type: subject.blob_storage_location.first.fetch('content_type'),
           metadata: subject.metadata
         )]
       end

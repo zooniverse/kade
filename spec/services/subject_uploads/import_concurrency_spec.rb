@@ -28,9 +28,13 @@ RSpec.describe 'Concurrent CSV imports' do
         ActiveRecord::Base.connection_pool.with_connection do
           @ready << true
           @release.pop
-          SubjectUploads::Create.new(Context.find(@context.id), { 'filename' => 'cat.jpg', 'metadata' => { 'Image' => 'cat.jpg' } },
-                                     'training/catalogues/test/galaxy_zoo/cosmic_dawn/cat.jpg',
-                                     { content_length: 4, content_type: 'image/jpeg' }).run.first.id
+          row = { 'filename' => 'cat.jpg', 'filenames' => %w[cat.jpg back.png], 'metadata' => { 'Image' => 'cat.jpg' } }
+          locations = %w[uploads/test/cat.jpg uploads/test/back.png]
+          properties = [
+            { content_length: 4, content_type: 'image/jpeg' },
+            { content_length: 4, content_type: 'image/png' }
+          ]
+          SubjectUploads::Create.new(Context.find(@context.id), row, locations, properties).run.first.id
         end
       end
     end
@@ -43,15 +47,18 @@ RSpec.describe 'Concurrent CSV imports' do
 
   it 'allows only one worker to process the same import' do
     record = create_import(@context)
-    ready, release = @ready, @release
-    storage = Object.new
-    storage.define_singleton_method(:find_images) do |_prefix, _filenames|
-      ready << true
-      release.pop
+    storage = instance_double(SubjectUploads::BlobStorage)
+    allow(storage).to receive(:find_images) do
+      @ready << true
+      @release.pop
       { 'cat.jpg' => { content_length: 4, content_type: 'image/jpeg' } }
     end
     allow(SubjectUploads::BlobStorage).to receive(:new).and_return(storage)
-    @threads << Thread.new { ActiveRecord::Base.connection_pool.with_connection { SubjectImportJob.new.perform(record.id) } }
+    @threads << Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        SubjectImportJob.new.perform(record.id)
+      end
+    end
     Timeout.timeout(10) { @ready.pop }
     expect { Timeout.timeout(5) { SubjectImportJob.new.perform(record.id) } }.not_to change(Subject, :count)
     @release << true

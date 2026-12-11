@@ -17,9 +17,11 @@ module Admin
     end
 
     def create
-      input = params.require(:subject_import).permit(:manifest, :filename_column)
-      import = SubjectImport.submit!(context: @context, file: input[:manifest], filename_column: input[:filename_column])
-      render json: import.report.merge(status_url: admin_context_subject_upload_path(@context, import)), status: :accepted
+      input = params.require(:subject_import).permit(:manifest, :filename_columns, filename_columns: [])
+      import = SubjectImport.submit!(context: @context, file: input[:manifest],
+                                     filename_columns: input[:filename_columns])
+      render json: import.report.merge(status_url: admin_context_subject_upload_path(@context, import)),
+             status: :accepted
     end
 
     def show

@@ -111,7 +111,7 @@ ActiveRecord::Schema[7.0].define(version: 2026_11_11_000000) do
   create_table "subject_imports", force: :cascade do |t|
     t.bigint "context_id", null: false
     t.string "status", default: "queued", null: false
-    t.string "filename_column", null: false
+    t.jsonb "filename_columns", null: false
     t.string "storage_prefix", null: false
     t.integer "total_rows", default: 0, null: false
     t.integer "processed_rows", default: 0, null: false
@@ -130,8 +130,7 @@ ActiveRecord::Schema[7.0].define(version: 2026_11_11_000000) do
     t.datetime "updated_at", null: false
     t.bigint "context_id", null: false
     t.jsonb "locations", default: []
-    t.string "blob_storage_location"
-    t.string "upload_content_type"
+    t.jsonb "blob_storage_location", default: [], null: false
     t.datetime "panoptes_registration_started_at"
     t.datetime "panoptes_upload_completed_at"
     t.index ["zooniverse_subject_id", "context_id"], name: "index_subjects_on_zooniverse_subject_id_and_context_id", unique: true

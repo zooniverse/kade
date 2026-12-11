@@ -13,7 +13,11 @@
     <table class="table table-striped table-sm">
       <tbody>
         <tr><th>Zooniverse Subject ID</th><td><%= @subject.zooniverse_subject_id %></td></tr>
-        <tr><th>Blob storage location</th><td><%= @subject.blob_storage_location %></td></tr>
+        <tr><th>Blob storage locations</th><td>
+          <% @subject.blob_storage_location.each do |image| %>
+            <div><%= image.fetch('location') %></div>
+          <% end %>
+        </td></tr>
         <% if @subject.blob_storage_location.present? %>
           <tr><th>Panoptes media uploaded</th><td><%= @subject.panoptes_upload_completed_at || 'Not completed' %></td></tr>
         <% end %>

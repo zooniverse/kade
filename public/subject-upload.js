@@ -10,7 +10,10 @@
   if (form) {
     const zone = form.querySelector('[data-upload-dropzone]');
     const input = form.querySelector('input[type=file]');
-    const column = form.querySelector('[data-upload-filename-column]');
+    const columnInputs = form.querySelector('[data-upload-column-inputs]');
+    const addColumn = form.querySelector('[data-upload-add-column]');
+    const columns = () => Array.from(columnInputs.querySelectorAll('[data-upload-filename-column]'));
+    let headers = [];
     const columnBox = form.querySelector('[data-upload-column]');
     const preview = form.querySelector('[data-upload-preview]');
     const start = form.querySelector('[data-upload-start]');
@@ -20,7 +23,9 @@
     let busy = false;
     const setBusy = (value, message = 'Reading CSV…') => {
       busy = value;
-      input.disabled = column.disabled = start.disabled = value;
+      input.disabled = start.disabled = value;
+      columnInputs.querySelectorAll('select, button').forEach(control => { control.disabled = value; });
+      addColumn.disabled = value || columns().some(column => !column.value);
       loading.hidden = !value;
       loading.querySelector('span').textContent = message;
       form.setAttribute('aria-busy', String(value));
@@ -29,17 +34,18 @@
     const renderPreview = () => {
       preview.hidden = start.hidden = true;
       showError();
-      if (!csvText || !column.value) return;
+      const selected = columns().map(column => column.value);
+      if (!csvText || selected.some(value => !value)) return;
       start.hidden = false;
       try {
         const table = SubjectUploadManifest.parse(csvText);
-        const rows = SubjectUploadManifest.build(table, column.value);
+        const rows = SubjectUploadManifest.build(table, selected);
         form.querySelector('[data-upload-preview-title]').textContent = `Preview: ${rows.length} rows shown; full CSV validated in the background`;
         const body = form.querySelector('[data-upload-preview-rows]');
         const fragment = document.createDocumentFragment();
         rows.forEach(item => {
           const row = document.createElement('tr');
-          [item.row, item.filename, JSON.stringify(item.metadata)].forEach(value => {
+          [item.row, item.filenames.join(', '), JSON.stringify(item.metadata)].forEach(value => {
             const cell = document.createElement('td'); cell.textContent = value; row.appendChild(cell);
           });
           fragment.appendChild(row);
@@ -48,6 +54,39 @@
         preview.hidden = false;
       } catch (e) { showError(`Preview issue: ${e.message}. You can submit the CSV for background validation.`); }
     };
+    const updateColumns = () => {
+      const selected = columns().map(column => column.value);
+      columns().forEach((column, index) => {
+        const value = column.value;
+        column.setAttribute('aria-label', `Image filename column ${index + 1}`);
+        column.replaceChildren(new Option('Choose the filename column', ''));
+        headers.filter(header => header === value || !selected.includes(header)).forEach(header => column.add(new Option(header, header)));
+        column.value = value;
+      });
+      addColumn.hidden = selected.filter(Boolean).length >= headers.length;
+      addColumn.disabled = busy || selected.some(value => !value);
+      renderPreview();
+    };
+    addColumn.addEventListener('click', () => {
+      if (busy || addColumn.hidden || addColumn.disabled) return;
+      const row = document.createElement('div');
+      row.className = 'subject-upload-column-row';
+      const column = document.createElement('select');
+      column.name = 'subject_import[filename_columns][]';
+      column.required = true;
+      column.setAttribute('data-upload-filename-column', '');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-default';
+      remove.textContent = '−';
+      remove.setAttribute('aria-label', 'Remove image filename column');
+      remove.addEventListener('click', () => { row.remove(); updateColumns(); });
+      row.append(column, remove);
+      columnInputs.appendChild(row);
+      updateColumns();
+      column.focus();
+    });
+    columnInputs.addEventListener('change', updateColumns);
     const selectFile = async () => {
       csvText = undefined;
       preview.hidden = start.hidden = columnBox.hidden = true;
@@ -58,19 +97,20 @@
       setBusy(true);
       try {
         csvText = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-        const headers = SubjectUploadManifest.headers(csvText);
+        headers = SubjectUploadManifest.headers(csvText);
+        const column = columns()[0];
+        Array.from(columnInputs.children).slice(1).forEach(row => row.remove());
         column.replaceChildren(new Option('Choose the filename column', ''));
         headers.forEach(header => column.add(new Option(header, header)));
         const familiar = headers.filter(header => ['filename', '!filename', 'image_name_1'].includes(header.toLowerCase()));
-        if (familiar.length === 1) column.value = familiar[0];
+        column.value = familiar.length === 1 ? familiar[0] : '';
         columnBox.hidden = false;
         form.querySelector('[data-upload-filename]').textContent = file.name;
-        renderPreview();
+        updateColumns();
       } catch (e) { showError(e instanceof TypeError ? 'Manifest must use UTF-8 encoding' : e.message); }
       finally { setBusy(false); }
     };
     input.addEventListener('change', selectFile);
-    column.addEventListener('change', renderPreview);
     ['dragenter', 'dragover'].forEach(type => zone.addEventListener(type, event => {
       event.preventDefault(); if (!busy) zone.classList.add('is-dragging');
     }));
@@ -129,7 +169,7 @@
         const rows = status.querySelector('[data-import-results]'); rows.replaceChildren();
         data.results.forEach(item => {
           const row = document.createElement('tr');
-          [item.row, item.filename, item.status.replaceAll('_', ' '), item.reason || '', item.subject_id || ''].forEach(value => {
+          [item.row, (item.filenames || [item.filename]).join(', '), item.status.replaceAll('_', ' '), item.reason || '', item.subject_id || ''].forEach(value => {
             const cell = document.createElement('td'); cell.textContent = value; row.appendChild(cell);
           }); rows.appendChild(row);
         });

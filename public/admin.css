@@ -475,3 +475,15 @@ pre {
   margin-bottom: 8px;
   accent-color: var(--zooniverse-dark-teal);
 }
+
+.subject-upload-columns,
+.subject-upload-column-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.subject-upload-column-row {
+  align-items: center;
+  margin-bottom: 8px;
+}

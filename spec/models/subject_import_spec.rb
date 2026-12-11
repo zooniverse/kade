@@ -10,7 +10,7 @@ RSpec.describe SubjectImport do
   it 'keeps the original CSV, chosen column and target folder before enqueueing' do
     expect(SubjectUploads::ParseManifest).not_to receive(:new)
     record = create_import(context)
-    expect(record).to have_attributes(status: 'queued', total_rows: 0, filename_column: 'Image',
+    expect(record).to have_attributes(status: 'queued', total_rows: 0, filename_columns: ['Image'],
                                       storage_prefix: 'uploads/test/galaxy_zoo/cosmic_dawn/')
     expect(record.manifest).to be_attached
     expect(record.manifest.blob.service_name).to eq('test')

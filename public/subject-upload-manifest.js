@@ -20,14 +20,18 @@
     ));
     return { headers, metadata };
   };
-  const build = (table, column) => {
-    if (!table.headers.includes(column)) throw new Error('Choose the filename column');
+  const build = (table, columns) => {
+    columns = Array.isArray(columns) ? columns : [columns];
+    if (!columns.length || columns.some(column => !table.headers.includes(column))) throw new Error('Choose the filename columns');
+    columns = table.headers.filter(header => columns.includes(header));
     return table.metadata.map((metadata, index) => {
-      const filename = metadata[column];
-      if (!filename || ['.', '..'].includes(filename) || /[/\\\x00-\x1f\x7f]/.test(filename)) {
-        throw new Error(`CSV row ${index + 2}: filename must be a basename without a folder path`);
-      }
-      return { row: index + 2, filename, metadata };
+      const filenames = [...new Set(columns.map(column => metadata[column]))];
+      filenames.forEach(filename => {
+        if (!filename || ['.', '..'].includes(filename) || /[/\\\x00-\x1f\x7f]/.test(filename)) {
+          throw new Error(`CSV row ${index + 2}: filename must be a basename without a folder path`);
+        }
+      });
+      return { row: index + 2, filename: filenames[0], filenames, metadata };
     });
   };
   globalThis.SubjectUploadManifest = { headers, parse, build };

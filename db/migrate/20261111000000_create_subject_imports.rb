@@ -5,7 +5,7 @@ class CreateSubjectImports < ActiveRecord::Migration[7.0]
     create_table :subject_imports do |t|
       t.references :context, null: false, foreign_key: true
       t.string :status, null: false, default: 'queued'
-      t.string :filename_column, null: false
+      t.jsonb :filename_columns, null: false
       t.string :storage_prefix, null: false
       t.integer :total_rows, null: false, default: 0
       t.integer :processed_rows, null: false, default: 0

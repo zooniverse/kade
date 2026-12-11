@@ -20,7 +20,7 @@
       <div class="form-group">
         <%= form.label :pool_subject_set_id %>
         <%= form.number_field :pool_subject_set_id, class: 'form-control' %>
-        <p class="help-block">Optional for Azure catalogues. Upload images to the module/extractor folder in Azure, import their CSV through this context, then start predictions with candidate_pool:predict. Only imported Subjects without a Panoptes ID are included.</p>
+        <p class="help-block">Active and pool sets must be different and belong to this project before applying Azure predictions. Upload images to the module/extractor folder in Azure, import their CSV through this context, then start predictions with candidate_pool:predict. Only imported Subjects without a Panoptes ID are included.</p>
       </div>
       <div class="form-group">
         <%= form.label :module_name %>

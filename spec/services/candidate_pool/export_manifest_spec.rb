@@ -10,8 +10,8 @@ RSpec.describe CandidatePool::ExportManifest do
                     })
   end
   let!(:uploaded_subject) do
-    context.subjects.create!(blob_storage_location: 'training/catalogues/test/galaxy_zoo/cosmic_dawn/a.jpg',
-                             metadata: { '!filename' => 'a.jpg', '#id' => '001' }, upload_content_type: 'image/jpeg')
+    context.subjects.create!(blob_storage_location: [{ 'location' => 'training/catalogues/test/galaxy_zoo/cosmic_dawn/a.jpg', 'content_type' => 'image/jpeg' }],
+                             metadata: { '!filename' => 'a.jpg', '#id' => '001' })
   end
   let(:uploaded) { [] }
   let(:storage) { instance_double(SubjectUploads::BlobStorage) }
@@ -29,7 +29,7 @@ RSpec.describe CandidatePool::ExportManifest do
     service = nil
     expect { service = described_class.new(context).run }.not_to(change(Subject, :count))
     url, metadata_json = uploaded.sole.sole
-    expect(url).to eq("https://pocstorage.blob.core.windows.net/#{uploaded_subject.blob_storage_location}")
+    expect(url).to eq("https://pocstorage.blob.core.windows.net/#{uploaded_subject.blob_storage_location.first.fetch('location')}")
     expect(JSON.parse(metadata_json)).to eq(
       'project_id' => 1, 'subject_id' => uploaded_subject.id.to_s,
       'mime_type' => 'image/jpeg', 'metadata' => { '!filename' => 'a.jpg', '#id' => '001' }
@@ -39,10 +39,21 @@ RSpec.describe CandidatePool::ExportManifest do
     expect(ActiveStorage::Blob).to have_received(:create_and_upload!).with(hash_including(service_name: 'test-predictions'))
   end
 
+  it 'keeps one prediction row using the first image of a multi-image Subject' do
+    uploaded_subject.update!(blob_storage_location: uploaded_subject.blob_storage_location + [{
+      'location' => 'uploads/test/back.png', 'content_type' => 'image/png'
+    }])
+    described_class.new(context).run
+    expect(uploaded.sole.size).to eq(1)
+    expect(uploaded.sole.sole.first).to eq("https://pocstorage.blob.core.windows.net/#{uploaded_subject.blob_storage_location.first.fetch('location')}")
+    expect(JSON.parse(uploaded.sole.sole.last).fetch('subject_id')).to eq(uploaded_subject.id.to_s)
+  end
+
   it 'includes only unregistered imported Subjects from this context' do
     attributes = uploaded_subject.attributes.except('id', 'created_at', 'updated_at')
     context.subjects.create!(attributes.merge('zooniverse_subject_id' => 123))
-    other = Context.create!(project_id: 2, workflow_id: 3, active_subject_set_id: 4, prediction_source: 'azure_catalogue')
+    other = Context.create!(project_id: 2, workflow_id: 3, active_subject_set_id: 4,
+                            prediction_source: 'azure_catalogue')
     other.subjects.create!(attributes.merge('context_id' => other.id))
     described_class.new(context).run
     expect(uploaded.sole.map { |row| JSON.parse(row.last).fetch('subject_id') }).to eq([uploaded_subject.id.to_s])

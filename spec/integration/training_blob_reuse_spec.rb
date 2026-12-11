@@ -9,8 +9,7 @@ RSpec.describe 'Training export with existing Azure images' do
   let(:context) { contexts(:galaxy_zoo_cosmic_active_learning_project) }
   let(:blob_path) { 'uploads/development/galaxy_zoo/rubin_dp_1/cat.jpg' }
   let!(:blob_subject) do
-    context.subjects.create!(zooniverse_subject_id: 101, blob_storage_location: blob_path,
-                             upload_content_type: 'image/jpeg', locations: [{ 'image/jpeg' =>
+    context.subjects.create!(zooniverse_subject_id: 101, blob_storage_location: [{ 'location' => blob_path, 'content_type' => 'image/jpeg' }], locations: [{ 'image/jpeg' =>
                                'https://panoptes-uploads-staging.zooniverse.org/subject_location/renamed.jpeg' }])
   end
   let!(:native_subject) do
@@ -30,13 +29,15 @@ RSpec.describe 'Training export with existing Azure images' do
                         labels: { 'smooth-or-featured-cd_smooth' => 3 })
     end
     # An imported image without classification reductions must not become a training row.
-    context.subjects.create!(blob_storage_location: 'uploads/development/galaxy_zoo/rubin_dp_1/unlabelled.jpg',
-                             upload_content_type: 'image/jpeg')
+    context.subjects.create!(blob_storage_location: [{
+                               'location' => 'uploads/development/galaxy_zoo/rubin_dp_1/unlabelled.jpg', 'content_type' => 'image/jpeg'
+                             }])
     allow(ENV).to receive(:fetch).and_call_original
     allow(ENV).to receive(:fetch).with('TRAINING_PATH_PREFIX', '/test')
                                  .and_return('/mnt/batch/tasks/fsmounts/training/catalogues/test/images')
     allow(Azure::Storage::Blob::BlobService).to receive(:create).and_return(storage)
-    allow(storage).to receive(:get_blob_properties).and_return(instance_double(Azure::Storage::Blob::Blob, properties: {}))
+    allow(storage).to receive(:get_blob_properties).and_return(instance_double(Azure::Storage::Blob::Blob,
+                                                                               properties: {}))
     allow(storage).to receive(:copy_blob_from_uri).and_return(['copy-id', 'success'])
   end
 

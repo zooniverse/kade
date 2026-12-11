@@ -21,6 +21,7 @@ module CandidatePool
         unless @job.context.subjects.where(id: manifest.keys).count == manifest.size
           raise ArgumentError, 'manifest Subjects must belong to the prediction context'
         end
+
         above_threshold_count = data.count { |_id, result| prediction_score(result) >= @job.probability_threshold }
         Sync { apply_selection(data, above_threshold_count) }
         @job.update!(applied_at: Time.current)
@@ -56,13 +57,14 @@ module CandidatePool
                  metadata.fetch('project_id').to_s == @job.context.project_id.to_s
             raise ArgumentError, 'manifest needs unique local Subject IDs and the prediction project'
           end
+
           catalogue[id] = url
         end
       end
     end
 
-    def selected_subject_ids(data, above_threshold_count)
-      Enumerator.new do |selected_ids|
+    def subject_selections(data, above_threshold_count)
+      Enumerator.new do |selections|
         remaining_below_threshold = data.size - above_threshold_count
         random_picks_remaining = [
           (above_threshold_count * @job.randomisation_factor).floor,
@@ -71,15 +73,13 @@ module CandidatePool
         random = Random.new(@job.id) # Repeat the same choices when this job is retried.
 
         manifest.each_key do |id|
-          if prediction_score(data.fetch(id)) < @job.probability_threshold
-            # Choose exactly the required sample without collecting all IDs in memory.
-            chosen_for_random_sample = random.rand(remaining_below_threshold) < random_picks_remaining
+          selected = prediction_score(data.fetch(id)) >= @job.probability_threshold
+          unless selected
+            selected = random.rand(remaining_below_threshold) < random_picks_remaining
             remaining_below_threshold -= 1
-            next unless chosen_for_random_sample
-
-            random_picks_remaining -= 1
+            random_picks_remaining -= 1 if selected
           end
-          selected_ids << id
+          selections << [id, selected]
         end
       end
     end
@@ -89,29 +89,49 @@ module CandidatePool
       unless score.is_a?(Numeric) && score.finite? && score.between?(0, 1)
         raise ArgumentError, 'prediction score must be a finite number between 0 and 1'
       end
+
       score
     rescue IndexError, NoMethodError, TypeError, KeyError
       raise ArgumentError, 'prediction must contain sample 0 with a score as its first value'
     end
 
     def apply_selection(data, above_threshold_count)
-      set = panoptes_client.subject_set(@job.subject_set_id)
-      unless set.dig('links', 'project').to_s == @job.context.project_id.to_s
-        raise ArgumentError, 'active subject set does not belong to the prediction project'
+      context = @job.context
+      active_set_id = context.active_subject_set_id
+      pool_set_id = context.pool_subject_set_id
+      unless active_set_id.present? && pool_set_id.present? && active_set_id != pool_set_id
+        raise ArgumentError, 'context needs distinct active and pool subject sets'
       end
 
-      current_ids = panoptes_client.subjects(subject_set_id: @job.subject_set_id).map { |subject| subject.fetch('id').to_s }
-      selected_subject_ids(data, above_threshold_count).each_slice(10) do |ids|
-        selected_ids = ids.map do |id|
-          subject = @job.context.subjects.find(id)
+      { active: active_set_id, pool: pool_set_id }.each do |name, id|
+        set = panoptes_client.subject_set(id)
+        unless set.dig('links', 'project').to_s == context.project_id.to_s
+          raise ArgumentError, "#{name} subject set does not belong to the prediction project"
+        end
+      end
+
+      current_ids = panoptes_client.subjects(subject_set_id: active_set_id).map { |subject| subject.fetch('id').to_s }
+      subject_selections(data, above_threshold_count).each_slice(10) do |selections|
+        subjects = context.subjects.where(id: selections.map(&:first)).index_by { |subject| subject.id.to_s }
+        selected, unselected = selections.partition { |_id, chosen| chosen }
+        selected_ids = selected.map do |id, _chosen|
+          subject = subjects.fetch(id)
           RegisterSubject.new(subject, manifest.fetch(id)).run
           unless subject.panoptes_upload_completed_at
-            raise RegisterSubject::UploadFailed, "Subject #{id}: Panoptes ID exists but media upload is incomplete; complete it manually"
+            raise RegisterSubject::UploadFailed,
+                  "Subject #{id}: Panoptes ID exists but media upload is incomplete; complete it manually"
           end
+
           subject.zooniverse_subject_id.to_s
         end
-        missing_ids = selected_ids - current_ids
-        panoptes_client.add_subjects_to_subject_set(@job.subject_set_id, missing_ids) if missing_ids.any?
+        panoptes_client.add_subjects_to_subject_set(pool_set_id, selected_ids) if selected_ids.any?
+        missing_active_ids = selected_ids - current_ids
+        panoptes_client.add_subjects_to_subject_set(active_set_id, missing_active_ids) if missing_active_ids.any?
+
+        remove_ids = unselected.filter_map { |id, _chosen|
+          subjects.fetch(id).zooniverse_subject_id&.to_s
+        } & current_ids
+        panoptes_client.panoptes.delete("/subject_sets/#{active_set_id}/links/subjects/#{remove_ids.join(',')}") if remove_ids.any?
       end
     end
 

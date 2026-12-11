@@ -10,11 +10,11 @@ const build = (csv, column = 'Image') => JSON.parse(JSON.stringify(sandbox.Subje
 
 test('preserves quoted multiline metadata, private headings, BOM and leading zeros', () => {
   assert.deepEqual(build('\uFEFF%Image,#id,!note\r\ncat.jpg,001,"a,b\nnext"\r\n')[0],
-    { row: 2, filename: 'cat.jpg', metadata: { Image: 'cat.jpg', '#id': '001', '!note': 'a,b\nnext' } });
+    { row: 2, filename: 'cat.jpg', filenames: ['cat.jpg'], metadata: { Image: 'cat.jpg', '#id': '001', '!note': 'a,b\nnext' } });
 });
 test('selects any filename column without attached images', () => {
   assert.equal(build('note,image_name_1\nvalue,cat.jpg\n', 'image_name_1')[0].filename, 'cat.jpg');
-  assert.throws(() => build('note,image_name_1\nvalue,cat.jpg\n'), /Choose the filename column/);
+  assert.throws(() => build('note,image_name_1\nvalue,cat.jpg\n'), /Choose the filename columns/);
 });
 test('previews all rows and leaves duplicate-metadata validation to the worker', () => {
   const csv = 'Image\n' + Array.from({ length: 3000 }, (_, i) => `cat-${i}.jpg`).join('\n');
@@ -43,8 +43,23 @@ test('reads headings independently and previews rows beyond the former limit', (
   assert.deepEqual(Array.from(sandbox.SubjectUploadManifest.headers(invalid)), ['Image', '#id']);
   assert.equal(parse(invalid).metadata.length, 2);
   const csv = 'Image\n' + Array.from({ length: 150 }, (_, i) => `cat-${i}.jpg\n`).join('');
-  const table = sandbox.SubjectUploadManifest.parse(csv);
+  const table = parse(csv);
   assert.equal(table.metadata.length, 150);
   assert.equal(table.metadata[149].Image, 'cat-149.jpg');
   assert.throws(() => build(csv + 'folder/bad.jpg\n'), /CSV row 152:.*basename/);
+});
+
+test('previews multiple image columns in CSV order and validates every image', () => {
+  const rows = build('Front,Back,id\ncat.jpg,back.png,001\n', ['Back', 'Front']);
+  assert.deepEqual(rows[0].filenames, ['cat.jpg', 'back.png']);
+  assert.equal(rows.length, 1);
+  assert.throws(() => build('Front,Back\ncat.jpg,../bad.png\n', ['Front', 'Back']), /basename/);
+  assert.throws(() => build('Front,Back\ncat.jpg,\n', ['Front', 'Back']), /basename/);
+  assert.deepEqual(build('Front,Back\ncat.jpg,cat.jpg\n', ['Front', 'Back'])[0].filenames, ['cat.jpg']);
+});
+
+test('uses repeated filenames once and preserves every metadata column', () => {
+  const row = build('Front,Back,!filename\ncat.jpg,back.png,cat.jpg\n', ['Front', 'Back', '!filename'])[0];
+  assert.deepEqual(row.filenames, ['cat.jpg', 'back.png']);
+  assert.deepEqual(row.metadata, { Front: 'cat.jpg', Back: 'back.png', '!filename': 'cat.jpg' });
 });
