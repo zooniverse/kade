@@ -2,6 +2,7 @@
   <div class="col-md-12">
     <div class="page-actions">
       <%= link_to 'Edit context', edit_admin_context_path(@context), class: 'btn btn-default' %>
+      <%= link_to 'Import CSV subjects', new_admin_context_subject_upload_path(@context), class: 'btn btn-default' %>
       <%= button_to 'Trigger prediction job',
         trigger_prediction_job_admin_context_path(@context),
         method: :post,
@@ -29,6 +30,7 @@
         <tr><th>Pool Subject Set</th><td><%= @context.pool_subject_set_id %></td></tr>
         <tr><th>Module</th><td><%= @context.module_name %></td></tr>
         <tr><th>Extractor</th><td><%= @context.extractor_name %></td></tr>
+        <tr><th>Prediction Source</th><td><%= @context.prediction_source.humanize %></td></tr>
         <tr><th>Updated</th><td><%= @context.updated_at %></td></tr>
       </tbody>
     </table>
@@ -70,6 +72,8 @@
         <% end %>
       </tbody>
     </table>
+  <% elsif LabelExtractors::Registry.code_extractors.key?("#{@context.module_name}.#{@context.extractor_name}") %>
+    <p>This context uses a built-in label extractor. No database definition is needed.</p>
   <% else %>
     <p class="text-muted">No DB-backed label extractor definition matches this context yet.</p>
   <% end %>

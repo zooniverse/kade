@@ -33,5 +33,26 @@ RSpec.describe ProcessPredictionResultsJob, type: :job do
       )
       expect(prediction_results_process_service_double).to have_received(:run)
     end
+
+    it 'uses the existing processor for Panoptes-source jobs even when they have a context' do
+      context = Context.create!(project_id: 1, workflow_id: 2, active_subject_set_id: 3,
+                                pool_subject_set_id: 4, prediction_source: 'panoptes_subject_set')
+      prediction_job.update!(context: context)
+      expect(CandidatePool::ProcessResults).not_to receive(:new)
+
+      job.perform(prediction_job.id)
+
+      expect(prediction_results_process_service_double).to have_received(:run)
+    end
+
+    it 'dispatches jobs linked to a catalogue context to the candidate result processor' do
+      context = Context.create!(project_id: 1, workflow_id: 2, active_subject_set_id: 3, prediction_source: 'azure_catalogue')
+      prediction_job.update!(context: context)
+      processor = instance_double(CandidatePool::ProcessResults, run: nil)
+      allow(CandidatePool::ProcessResults).to receive(:new).with(prediction_job).and_return(processor)
+      job.perform(prediction_job.id)
+      expect(processor).to have_received(:run)
+      expect(PredictionResults::Process).not_to have_received(:new)
+    end
   end
 end

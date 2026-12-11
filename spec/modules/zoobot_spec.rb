@@ -42,6 +42,19 @@ module Zoobot
       end
     end
 
+    describe '.container_blob_path' do
+      let(:blob_path) { 'training/catalogues/development/galaxy_zoo/rubin_dp_1/cat.jpg' }
+
+      it 'keeps the stored container, environment and folders in the Batch mount path' do
+        expect(described_class.container_blob_path(blob_path)).to eq("/mnt/batch/tasks/fsmounts/#{blob_path}")
+      end
+
+      it 'supports a different Batch mount root' do
+        allow(ENV).to receive(:fetch).with('AZ_BATCH_NODE_MOUNTS_DIR', '/mnt/batch/tasks/fsmounts').and_return('/other/mounts')
+        expect(described_class.container_blob_path(blob_path)).to eq("/other/mounts/#{blob_path}")
+      end
+    end
+
     describe '.path_key' do
       let(:exported_workflow_id) { 4 }
       let(:expected_path_key) { "/training/catalogues/test/workflow-#{exported_workflow_id}" }
