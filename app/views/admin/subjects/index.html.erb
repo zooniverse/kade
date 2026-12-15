@@ -1,28 +1,56 @@
 <div class="row">
   <div class="col-md-12">
     <h2>Subjects</h2>
-    <table class="table table-striped table-sm">
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Zooniverse Subject ID</th>
-          <th>Context</th>
-          <th>Reductions</th>
-          <th>Updated</th>
-        </tr>
-      </thead>
-      <tbody>
-        <% @subjects.each do |subject| %>
+    <%= form_with url: admin_subjects_path, method: :get, local: true, class: 'subject-filters' do %>
+      <div>
+        <%= label_tag :workflow_id, 'Workflow' %>
+        <%= select_tag :workflow_id, options_for_select(@workflow_options, params[:workflow_id]),
+          include_blank: 'All workflows', class: 'form-control' %>
+      </div>
+      <%= hidden_field_tag :zooniverse_subject_id, params[:zooniverse_subject_id] if params[:zooniverse_subject_id].present? %>
+      <%= hidden_field_tag :page_size, params[:page_size] if params[:page_size].present? %>
+      <%= submit_tag 'Filter', class: 'btn btn-default' %>
+      <%= link_to 'Clear filters', admin_subjects_path, class: 'btn btn-default' %>
+    <% end %>
+    <p>Deleting removes Subjects and their related reductions and predictions from KaDE. Azure images and Panoptes Subjects are kept.</p>
+    <%= form_with url: destroy_selected_admin_subjects_path, method: :delete, local: true,
+      data: { subject_deletion: true } do %>
+      <% %w[workflow_id zooniverse_subject_id page_size].each do |filter| %>
+        <%= hidden_field_tag filter, params[filter] if params[filter].present? %>
+      <% end %>
+      <p class="subject-delete-actions">
+        <button type="submit" class="btn btn-danger" data-subject-delete disabled>Delete selected (0)</button>
+      </p>
+      <table class="table table-striped table-sm">
+        <thead>
           <tr>
-            <td><%= link_to subject.id, admin_subject_path(subject) %></td>
-            <td><%= subject.zooniverse_subject_id %></td>
-            <td><%= link_to subject.context_id, admin_context_path(subject.context_id) %></td>
-            <td><%= subject.reductions.size %></td>
-            <td><%= subject.updated_at %></td>
+            <th>ID</th>
+            <th>Zooniverse Subject ID</th>
+            <th>Context</th>
+            <th>Reductions</th>
+            <th>Updated</th>
+            <th class="subject-actions">
+              <label>Actions <input type="checkbox" data-subject-select-all aria-label="Select this page" /></label>
+            </th>
           </tr>
-        <% end %>
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          <% @subjects.each do |subject| %>
+            <tr>
+              <td><%= link_to subject.id, admin_subject_path(subject) %></td>
+              <td><%= subject.zooniverse_subject_id %></td>
+              <td><%= link_to subject.context_id, admin_context_path(subject.context_id) %></td>
+              <td><%= subject.reductions.size %></td>
+              <td><%= subject.updated_at %></td>
+              <td class="subject-actions"><%= check_box_tag 'subject_ids[]', subject.id, false,
+                id: "subject_#{subject.id}", aria: { label: "Select Subject #{subject.id}" },
+                data: { subject_selection: true } %></td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    <% end %>
     <%= render 'admin/shared/pagination', pagination: @pagination %>
   </div>
 </div>
+<script src="/admin-subjects.js?v=<%= File.mtime(Rails.root.join('public/admin-subjects.js')).to_i %>" defer></script>

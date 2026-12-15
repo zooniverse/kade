@@ -83,6 +83,11 @@
 <div class="row">
   <div class="col-md-12">
     <h3>Danger Zone</h3>
+    <% subject_count = @context.subjects.count %>
+    <p>This context has <%= subject_count %> Subjects. Deleting them also removes their KaDE reductions and predictions. Azure images and Panoptes Subjects are kept.</p>
+    <%= button_to "Delete all #{subject_count} Subjects", destroy_subjects_admin_context_path(@context),
+      method: :delete, class: 'btn btn-danger', form_class: 'inline-form', disabled: subject_count.zero?,
+      form: { onsubmit: "return confirm('Delete all #{subject_count} Subjects and their reductions and predictions from Context #{@context.id}?');" } %>
     <p class="text-muted">Delete will fail if subjects still reference this context.</p>
     <%= button_to 'Delete context',
       admin_context_path(@context),

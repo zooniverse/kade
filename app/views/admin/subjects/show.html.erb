@@ -3,6 +3,9 @@
     <div class="page-actions">
       <%= link_to 'Back to subjects', admin_subjects_path, class: 'btn btn-default' %>
       <%= link_to 'View context', admin_context_path(@subject.context), class: 'btn btn-default' %>
+      <%= button_to 'Delete Subject', admin_subject_path(@subject), method: :delete,
+        class: 'btn btn-danger', form_class: 'inline-form',
+        form: { onsubmit: "return confirm('Delete Subject #{@subject.id} and its reductions and predictions from KaDE?');" } %>
     </div>
     <h2>Subject <%= @subject.id %></h2>
   </div>

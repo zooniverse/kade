@@ -483,6 +483,23 @@ pre {
   gap: 8px;
 }
 
+.subject-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.subject-delete-actions,
+.table .subject-actions {
+  text-align: right;
+}
+
+.subject-actions {
+  white-space: nowrap;
+}
+
 .subject-upload-column-row {
   align-items: center;
   margin-bottom: 8px;
