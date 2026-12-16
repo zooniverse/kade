@@ -22,6 +22,68 @@ RSpec.describe Subject, type: :model do
     expect(model).to be_invalid
   end
 
+  it 'persists an uploaded subject without a Panoptes ID' do
+    model.assign_attributes(zooniverse_subject_id: nil, locations: [],
+                            blob_storage_location: [{ 'location' => 'training/catalogues/test/galaxy_zoo/cosmic_dawn/image.jpg', 'content_type' => 'image/jpeg' }])
+    model.save!
+
+    expect(model.reload.zooniverse_subject_id).to be_nil
+    expect(model.blob_storage_location).to eq([{
+                                                'location' => 'training/catalogues/test/galaxy_zoo/cosmic_dawn/image.jpg', 'content_type' => 'image/jpeg'
+                                              }])
+  end
+
+  it 'persists every image and its content type in one ordered list' do
+    images = [
+      { 'location' => 'uploads/test/front.jpg', 'content_type' => 'image/jpeg' },
+      { 'location' => 'uploads/test/back.png', 'content_type' => 'image/png' }
+    ]
+    model.assign_attributes(zooniverse_subject_id: nil, blob_storage_location: images)
+    model.save!
+    expect(model.reload.blob_storage_location).to eq(images)
+  end
+
+  it 'rejects malformed image lists and missing paths or image content types' do
+    ['path.jpg', {}, [{}], [{ 'location' => 'path.jpg' }],
+     [{ 'location' => '', 'content_type' => 'image/jpeg' }],
+     [{ 'location' => 'path.jpg', 'content_type' => 'text/plain' }]].each do |images|
+      model.blob_storage_location = images
+      expect(model).to be_invalid
+      expect(model.errors[:blob_storage_location]).to be_present
+    end
+  end
+
+  it 'allows multiple uploaded subjects without Panoptes IDs in the same context' do
+    %w[first.jpg second.jpg].each do |filename|
+      described_class.create!(context_id: 1,
+                              blob_storage_location: [{
+                                'location' => "training/images/#{filename}", 'content_type' => 'image/jpeg'
+                              }])
+    end
+
+    expect(described_class.where(context_id: 1, zooniverse_subject_id: nil).count).to eq(2)
+  end
+
+  it 'requires a Panoptes ID when the blob location is blank' do
+    model.assign_attributes(zooniverse_subject_id: nil,
+                            blob_storage_location: [{ 'location' => ' ',
+                                                      'content_type' => 'image/jpeg' }])
+
+    expect(model).to be_invalid
+  end
+
+  it 'preserves the blob location when a Panoptes ID is assigned' do
+    model.assign_attributes(zooniverse_subject_id: nil,
+                            blob_storage_location: [{
+                              'location' => 'training/images/image.jpg', 'content_type' => 'image/jpeg'
+                            }])
+    model.save!
+    model.update!(zooniverse_subject_id: 123)
+
+    expect(model.reload.blob_storage_location.first.fetch('location')).to eq('training/images/image.jpg')
+    expect(model.zooniverse_subject_id).to eq(123)
+  end
+
   it 'is invalid without a context_id' do
     model.context_id = nil
     expect(model).to be_invalid
@@ -76,7 +138,10 @@ RSpec.describe Subject, type: :model do
     end
 
     it 'raises an error when destroying' do
-      expect { model.destroy }.to raise_error(ActiveRecord::DeleteRestrictionError, 'Cannot delete record because of dependent reductions')
+      expect {
+        model.destroy
+      }.to raise_error(ActiveRecord::DeleteRestrictionError,
+                       'Cannot delete record because of dependent reductions')
     end
   end
 
@@ -95,7 +160,10 @@ RSpec.describe Subject, type: :model do
     end
 
     it 'raises an error when destroying' do
-      expect { model.destroy }.to raise_error(ActiveRecord::DeleteRestrictionError, 'Cannot delete record because of dependent predictions')
+      expect {
+        model.destroy
+      }.to raise_error(ActiveRecord::DeleteRestrictionError,
+                       'Cannot delete record because of dependent predictions')
     end
 
     it 'allows for multi image subject predictions' do

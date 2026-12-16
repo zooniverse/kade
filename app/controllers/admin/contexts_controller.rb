@@ -69,6 +69,12 @@ module Admin
       redirect_to admin_contexts_path, notice: 'Context deleted'
     end
 
+    def destroy_subjects
+      context = Context.find(params[:id])
+      count = Subjects::Delete.new(context.subjects).run
+      redirect_to admin_context_path(context), notice: "#{count} Subjects deleted from KaDE."
+    end
+
     private
 
     def context_form_params

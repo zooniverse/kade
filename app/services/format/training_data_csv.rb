@@ -25,19 +25,19 @@ module Format
       grouped_reductions.each do |grouped_reduction|
         reduced_subject = Subject.find(grouped_reduction.subject_id)
 
-        # if location subject data is available
-        # raise short term so we understand frequent / how this happens
-        # and long term maybe move to skipping?
-        raise MissingLocationData, "For subject id: #{reduced_subject.id}" if reduced_subject.locations.blank?
+        image_path = if reduced_subject.blob_storage_location.present?
+                       Zoobot::Storage.container_blob_path(reduced_subject.blob_storage_location.first.fetch('location'))
+                     else
+                       raise MissingLocationData,
+                             "For subject id: #{reduced_subject.id}" if reduced_subject.locations.blank?
 
-        # Ensure we handle multi image subjects here
-        # assume we will only train on first image
-        location = reduced_subject.locations.first
-        # each location is an object containing only 1 mimetype key and an image URL
-        image_url = location.values.first
+                       # Preserve the existing first-image behavior for Panoptes-only Subjects.
+                       image_url = reduced_subject.locations.first.values.first
+                       Zoobot::Storage.container_image_path(image_url)
+                     end
         csv << [
           grouped_reduction.unique_id,
-          Zoobot::Storage.container_image_path(image_url),
+          image_path,
           # fetch all the reduction's saved question:answer values
           # ensure we add 0's to the missing column headers - Zoobot demands this!
           # https://zoobot.readthedocs.io/guides/training_from_scratch.html#creating-a-catalog

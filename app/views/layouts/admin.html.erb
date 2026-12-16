@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= content_for?(:title) ? yield(:title) : 'KaDE' %></title>
-    <link rel="stylesheet" href="/admin.css" />
+    <link rel="stylesheet" href="/admin.css?v=<%= File.mtime(Rails.root.join('public/admin.css')).to_i %>" />
     <%= csrf_meta_tags %>
   </head>
   <body>

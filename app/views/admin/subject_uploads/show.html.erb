@@ -1,0 +1,22 @@
+<h2>CSV import <%= @import.id %> for Context <%= @context.id %></h2>
+<p>Folder: <code><%= @import.storage_prefix %></code></p>
+<p>Filename columns: <%= @import.filename_columns.join(', ') %></p>
+<section data-import-status data-status-url="<%= admin_context_subject_upload_path(@context, @import, format: :json) %>"
+  data-retry-url="<%= retry_import_admin_context_subject_upload_path(@context, @import) %>">
+  <div data-import-loading role="status"><progress class="subject-upload-progress" aria-label="Import progress" data-import-bar></progress> <span data-import-summary>Loading import status…</span></div>
+  <p data-import-counts></p>
+  <p class="alert alert-warning" role="alert" data-import-error hidden></p>
+  <table class="table table-striped table-sm">
+    <thead><tr><th>CSV row</th><th>Filename</th><th>Result</th><th>Reason</th><th>Subject</th></tr></thead>
+    <tbody data-import-results></tbody>
+  </table>
+  <p>
+    <button type="button" class="btn btn-default" data-import-previous>Previous</button>
+    <span data-import-page></span>
+    <button type="button" class="btn btn-default" data-import-next>Next</button>
+  </p>
+  <button type="button" class="btn btn-primary" data-import-retry hidden>Retry import</button>
+</section>
+<p><%= link_to 'Import another CSV', new_admin_context_subject_upload_path(@context), class: 'btn btn-default' %>
+<%= link_to 'Back to context', admin_context_path(@context), class: 'btn btn-default' %></p>
+<script src="/subject-upload.js?v=<%= File.mtime(Rails.root.join('public/subject-upload.js')).to_i %>" defer></script>

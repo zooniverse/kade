@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.0].define(version: 2026_04_22_000000) do
+ActiveRecord::Schema[7.0].define(version: 2026_11_11_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "plpgsql"
 
@@ -48,10 +48,11 @@ ActiveRecord::Schema[7.0].define(version: 2026_04_22_000000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "active_subject_set_id", null: false
-    t.bigint "pool_subject_set_id", null: false
+    t.bigint "pool_subject_set_id"
     t.string "module_name"
     t.string "extractor_name"
     t.jsonb "metadata"
+    t.string "prediction_source", default: "panoptes_subject_set", null: false
     t.index ["workflow_id", "project_id"], name: "index_contexts_on_workflow_id_and_project_id", unique: true
   end
 
@@ -76,6 +77,9 @@ ActiveRecord::Schema[7.0].define(version: 2026_04_22_000000) do
     t.bigint "subject_set_id", null: false
     t.float "probability_threshold", null: false
     t.float "randomisation_factor", null: false
+    t.bigint "context_id"
+    t.datetime "applied_at"
+    t.index ["context_id"], name: "index_prediction_jobs_on_context_id"
   end
 
   create_table "predictions", force: :cascade do |t|
@@ -104,13 +108,31 @@ ActiveRecord::Schema[7.0].define(version: 2026_04_22_000000) do
     t.index ["zooniverse_subject_id"], name: "index_reductions_on_zooniverse_subject_id"
   end
 
+  create_table "subject_imports", force: :cascade do |t|
+    t.bigint "context_id", null: false
+    t.string "status", default: "queued", null: false
+    t.jsonb "filename_columns", null: false
+    t.string "storage_prefix", null: false
+    t.integer "total_rows", default: 0, null: false
+    t.integer "processed_rows", default: 0, null: false
+    t.jsonb "counts", default: {}, null: false
+    t.jsonb "results", default: [], null: false
+    t.text "error"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["context_id"], name: "index_subject_imports_on_context_id"
+  end
+
   create_table "subjects", force: :cascade do |t|
-    t.bigint "zooniverse_subject_id", null: false
+    t.bigint "zooniverse_subject_id"
     t.jsonb "metadata", default: {}, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.bigint "context_id", null: false
     t.jsonb "locations", default: []
+    t.jsonb "blob_storage_location", default: [], null: false
+    t.datetime "panoptes_registration_started_at"
+    t.datetime "panoptes_upload_completed_at"
     t.index ["zooniverse_subject_id", "context_id"], name: "index_subjects_on_zooniverse_subject_id_and_context_id", unique: true
   end
 
@@ -136,5 +158,7 @@ ActiveRecord::Schema[7.0].define(version: 2026_04_22_000000) do
 
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
+  add_foreign_key "prediction_jobs", "contexts"
+  add_foreign_key "subject_imports", "contexts"
   add_foreign_key "subjects", "contexts"
 end
